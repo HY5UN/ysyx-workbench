@@ -8,21 +8,22 @@ This repository is the ysyx (One Student One Chip) workbench: `npc` is a Chisel/
 
 ## Project Structure & Module Organization
 
-- `npc/` - Chisel RTL in `src/main/scala/` (`core/`, `bus/`, `utils/`), a C++ harness in `csrc/`, Scala tests in `test/src/`, and Makefile targets for Verilator/iverilog/Yosys. Build artifacts go under `build/`.
+- `npc/` - Chisel RTL in `src/main/scala/` (`core/`, `bus/`, `utils/`), a C++ harness in `csrc/`, Scala tests in `test/src/`, `tools/` (`yosys-sta`, `iverilog`), and Makefile targets for Verilator/iverilog/Yosys. Build artifacts go under `build/`.
 - `nemu/` - C emulator sources under `src/`, configured via `make menuconfig`.
 - `abstract-machine/` - AM runtime (`am/`, `klib/`) and per-ARCH build scripts in `scripts/`.
 - `am-kernels/` - benchmarks and kernels such as `benchmarks/microbench`, `coremark`, and `dhrystone`.
 - `nanos-lite/` and `navy-apps/` - teaching OS and its applications/libraries.
-- `rt-thread-am/`, `ysyxSoC/`, `nvboard/`, `fceux-am/` - ports, SoC peripherals, board files, and emulator assets. `patch/` stores patches for the embedded git repos.
+- `rt-thread-am/`, `ysyxSoC/`, `nvboard/`, `fceux-am/` - ports, SoC peripherals, board files, and emulator assets. `ysyxSoC/` and `rt-thread-am/` are gitlinks; their local commits live in `patch/`.
 - Root `Makefile` implements tracer commits; do not modify it. `init.sh` clones upstream subprojects.
 
 ## Build, Test, and Development Commands
 
 **Never execute `make` commands.** The `make` invocations listed below are documented only to help understand the project's build architecture; the user runs them manually.
 
-- Initialize with `bash init.sh <subproject>`; export `NPC_HOME`, `NEMU_HOME`, `AM_HOME`, `NAVY_HOME`, `NVBOARD_HOME`, or run `make env` in `npc/` to append them to `~/.bashrc`.
+- Initialize with `bash init.sh <subproject>` and export `NPC_HOME`, `NEMU_HOME`, `AM_HOME`, `NAVY_HOME`, `NVBOARD_HOME`.
+- Embedded repos: `make -C patch check|export|apply` (export after committing inside the repo).
 - Run any AM app with `make run ARCH=riscv32e-npc [mainargs="..."]`; use `riscv32-nemu` or `riscv32e-ysyxsoc` for other targets.
-- From `npc/`: `make sim IMG=image.bin` (Chisel to Verilator), `make sim-ysyxsoc IMG=image.bin`, `make sim-iverilog IMG=image.bin`, `make sim-iverilog-netlist IMG=image.bin`, plus `syn` and `sta`. `make rt` and `make mi` run RT-Thread and microbench on NPC.
+- From `npc/`: `make sim IMG=image.bin` (Chisel to Verilator), `make sim-ysyxsoc IMG=image.bin [SOC_DELAY_R=r]` (memory delay, 0 = off), `make sim-iverilog IMG=image.bin`, `make sim-iverilog-netlist IMG=image.bin`, plus `syn` and `sta`. `make rt` and `make mi` run RT-Thread and microbench on NPC.
 - From `nemu/`: `make menuconfig`, `make`, then `make run IMG=image.bin`.
 
 ## Coding Style & Naming Conventions
