@@ -13,7 +13,7 @@ class ICacheBlock(blockSizeB: Int) extends Bundle {
   val data = Vec(blockSizeB / 4, UInt(32.W))
 }
 
-class ICache(cacheSizeB: Int = 32, blockSizeB: Int = 4, assoc: Int = 1) extends Module {
+class ICache(p: ICacheParams) extends Module {
   val io   = IO(new Bundle {
     val axi = new AXI4IO
     val out = Decoupled(new ICA2IDU)
@@ -27,11 +27,14 @@ class ICache(cacheSizeB: Int = 32, blockSizeB: Int = 4, assoc: Int = 1) extends 
   DriveZeroSinks(io.axi)
 
   // 参数计算
-  require(isPow2(assoc), "PLRU 实现要求 assoc 为 2 的幂")
-  require(cacheSizeB % (blockSizeB * assoc) == 0, "cacheSizeB must be a multiple of blockSizeB and assoc")
-  val numBlocks     = cacheSizeB / blockSizeB
-  val numGroups     = numBlocks / assoc
+  val blockSizeB    = p.blockBytes
+  val assoc         = p.ways
+  val numGroups     = p.sets
   val wordsPerBlock = blockSizeB / 4
+
+  Perf.param("icache_bytes", p.bytes)
+  Perf.param("icache_block_bytes", p.blockBytes)
+  Perf.param("icache_ways", p.ways)
 
   val offsetLen = log2Ceil(blockSizeB)
   val indexLen  = log2Ceil(numGroups)

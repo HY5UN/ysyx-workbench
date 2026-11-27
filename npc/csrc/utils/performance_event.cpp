@@ -3,6 +3,7 @@
 //
 // 计数器在 RTL 中由 Perf.acc 声明并在硬件中累加 (npc/src/main/scala/utils/Perf.scala),
 // 程序 ebreak 时 RTL 通过 DPI-C 逐个调用 perf_report(name, value) 报告最终值.
+// 微结构参数由 Perf.param 声明, 在同一时刻通过 perf_param(name, value) 报告.
 // 这里不需要为某个具体计数器写代码: 仪表盘中缺少输入的指标会自动跳过,
 // 所有计数器都会出现在末尾的完整列表中.
 // ==========================================
@@ -16,10 +17,16 @@
 #include "include/common.h"
 
 static std::map<std::string, uint64_t> counters;
+static std::map<std::string, uint64_t> params;
 
 extern "C" void perf_report(const char *name, long long value)
 {
   counters[name] = (uint64_t)value;
+}
+
+extern "C" void perf_param(const char *name, long long value)
+{
+  params[name] = (uint64_t)value;
 }
 
 static bool has(const char *name) { return counters.count(name) != 0; }
@@ -59,6 +66,13 @@ void print_performance_counters()
   {
     std::cout << "Error: performance counters were not reported or the window never opened.\n" << bar;
     return;
+  }
+
+  if (!params.empty())
+  {
+    section("Params");
+    for (const auto &kv : params)
+      line(kv.first, std::to_string(kv.second));
   }
 
   section("Global");

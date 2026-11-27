@@ -66,7 +66,9 @@ make perf BENCH=<name> ARGS=<mainargs> [PERF_CPU_MHZ=500]
     "lsu_r_cycles": 0
   },
   "params": {
-    "icache_bytes": 0
+    "icache_bytes": 32,
+    "icache_block_bytes": 16,
+    "icache_ways": 1
   }
 }
 ```
@@ -96,7 +98,7 @@ make perf BENCH=<name> ARGS=<mainargs> [PERF_CPU_MHZ=500]
 
 ### 2.3 `stable`
 
-所有字段**均来自性能计数窗口**（见 2.5），分子与分母取自同一窗口。
+所有字段**均来自性能计数窗口**（见 2.6），分子与分母取自同一窗口。
 
 | 字段 | 定义 |
 |---|---|
@@ -112,13 +114,19 @@ make perf BENCH=<name> ARGS=<mainargs> [PERF_CPU_MHZ=500]
 - 一个计数的语义改变时必须改用新名字，不得复用旧名字，以免历史数据失去可比性。
 - 读取方必须容忍字段缺失（跳过而非报错）。
 
-### 2.5 性能计数窗口
+### 2.5 `params`
+
+- 来源：微结构参数集中定义在 `npc/src/main/scala/CoreParams.scala`，在 elaboration 时确定；使用参数的模块通过 `Perf.param(name, value)` 声明需要报告的参数，ebreak 时与计数器一起经 DPI-C `perf_param(name, value)` 报告给仿真器。参数以常量形式编入仿真器，因此一定与实际运行的设计一致。
+- 类型为 `uint64`，命名规则与 `counters` 相同；名字手写，不随 Scala 字段名变化，语义改变时改用新名字。
+- 只放微结构参数；访存延迟、频率等运行环境设置属于 `meta`。
+
+### 2.6 性能计数窗口
 
 - 开始：第一次取到 PC ≥ `0xa0000000` 的指令时（`npc/src/main/scala/ysyx_26010036.scala` 中 `Perf.collect` 的 `begin`），即跳过 bootloader 从 flash 搬运程序的阶段。
 - 结束：程序 trap。
 - **窗口的起止条件属于 `stable` 的语义**，修改时必须将 `schema` 加 1。
 
-### 2.6 已知现象
+### 2.7 已知现象
 
 microbench 等程序会读取计时器，因此访存延迟或核心时序变化时，提交的指令数会小幅波动（例如 r=0 与 r=5 相差约 0.3%）。比较不同 commit 时应以周期数和分项计数为主，不应把指令数的小幅变化视为回归。
 

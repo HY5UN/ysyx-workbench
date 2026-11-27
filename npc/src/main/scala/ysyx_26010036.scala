@@ -2,7 +2,7 @@ package top
 import chisel3._
 import chisel3.util._
 
-class ysyx_26010036 extends Module {
+class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
   val io = IO(new Bundle {
     val interrupt = Input(Bool())
     val master    = new AXI4IOFlat
@@ -16,7 +16,7 @@ class ysyx_26010036 extends Module {
   DriveZeroSinks(io)
 
   val ifu = Module(new IFU())
-  val ica = Module(new ICache(cacheSizeB = 32, blockSizeB = 16, assoc = 1))
+  val ica = Module(new ICache(p.icache))
   val idu = Module(new IDU())
   val exu = Module(new EXU())
   val lsu = Module(new LSU())
