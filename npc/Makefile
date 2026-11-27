@@ -11,6 +11,11 @@ CLK_FREQ_MHZ ?= 800
 CLK_PORT_NAME ?= clock
 SDC_FILE ?= $(YOSYS_STA_DIR)/scripts/default.sdc
 
+# ysyxSoC 访存延迟系数 r = CPU 频率 / 设备频率, 0 表示不加延迟
+# 仿真启动时以 Q16 定点数通过 plusarg 传入 delayer, 修改 r 无需重新生成 Verilog 或重新编译
+SOC_DELAY_R ?= 0
+SOC_DELAY_R_Q16 = $(shell awk 'BEGIN { printf "%d", $(SOC_DELAY_R) * 65536 + 0.5 }')
+
 # C源码 (两者通用的基础C代码)
 CSRCS = $(shell find $(abspath ./csrc) -name "*.c" -o -name "*.cc" -o -name "*.cpp")
 CHDRS = $(shell find $(abspath ./csrc) -name "*.h")
@@ -153,8 +158,8 @@ sim: $(NPC_BIN)
 # RTL仿真 (SoC) 
 sim-ysyxsoc: $(SOC_BIN)
 	$(call git_commit, "sim RTL - ysyxSoC")
-	@echo "--- Running Simulation (ysyxSoC) ---"
-	$(SOC_BIN) IMG=$(IMG) BUILD=$(BUILD_DIR)
+	@echo "--- Running Simulation (ysyxSoC, r = $(SOC_DELAY_R)) ---"
+	$(SOC_BIN) IMG=$(IMG) BUILD=$(BUILD_DIR) +soc_delay_q16=$(SOC_DELAY_R_Q16)
 
 
 # Yosys 综合

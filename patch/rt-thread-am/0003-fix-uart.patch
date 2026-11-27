@@ -1,7 +1,7 @@
 From 7cd05fc43f26d983feb14d1d03b4b7e31e9b4f2d Mon Sep 17 00:00:00 2001
 From: Sun Haoyi <2991339684@qq.com>
 Date: Tue, 14 Jul 2026 15:21:50 +0800
-Subject: [PATCH 3/3] fix uart
+Subject: [PATCH] fix uart
 
 ---
  bsp/abstract-machine/src/uart.c | 7 ++++---

@@ -1,0 +1,577 @@
+From 08638a5a4e7adf72bd8977acbd15235174112236 Mon Sep 17 00:00:00 2001
+From: Sun Haoyi <2991339684@qq.com>
+Date: Fri, 27 Nov 2026 15:55:47 +0800
+Subject: [PATCH] =?UTF-8?q?delayer:=20=E8=AE=BF=E5=AD=98=E5=BB=B6=E8=BF=9F?=
+ =?UTF-8?q?=E7=B3=BB=E6=95=B0=E6=94=B9=E4=B8=BA=E8=BF=90=E8=A1=8C=E6=97=B6?=
+ =?UTF-8?q?=20plusarg=20=E9=85=8D=E7=BD=AE?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+AXI4Delayer/APBDelayer 通过 +soc_delay_q16=<round(r*65536)> 读取 r,
+修改 r 无需重新生成 Verilog; 未提供或 r <= 1 时完全直通.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/amba/APBDelayer.scala  | 104 ++++++-----
+ src/amba/AXI4Delayer.scala | 372 +++++++++++++++++++------------------
+ 2 files changed, 244 insertions(+), 232 deletions(-)
+
+diff --git a/src/amba/APBDelayer.scala b/src/amba/APBDelayer.scala
+index 0d873555..44f6e5e5 100644
+--- a/src/amba/APBDelayer.scala
++++ b/src/amba/APBDelayer.scala
+@@ -2,6 +2,7 @@ package ysyx
+ 
+ import chisel3._
+ import chisel3.util._
++import chisel3.util.circt.PlusArgsValue
+ 
+ import org.chipsalliance.cde.config.Parameters
+ import freechips.rocketchip.amba._
+@@ -31,65 +32,70 @@ class APBDelayerChisel() extends Module {
+   }
+ 
+   io.out <> io.in
+-  val r:         Double = 10
+-  val shiftBits: Int    = 16
+-  val enableDelay = false
+-
+-  if (enableDelay) {
+-    io.in.pready := false.B
+-    // 已经在总线握手阶段等待了 1 拍，因此额外需要的延迟系数为 r - 1.0
+-    val r_extra       = if (r > 1.0) r - 1.0 else 0.0
+-    val r_scaled_val  = math.round(r_extra * (1 << shiftBits)).toLong
+-    val r_scaled      = r_scaled_val.U
+-    val rounding_comp = (1L << (shiftBits - 1)).U
+-
+-    val delayCounter = RegInit(0.U(64.W))
+-    val state        = RegInit(State.idle)
+-    val pslverrReg   = RegInit(false.B)
+-    val prdataReg    = RegInit(0.U(32.W))
+-
+-    switch(state) {
+-      is(State.idle) {
+-        when(io.in.penable && io.in.psel) {
+-          when(io.out.pready) {
+-            pslverrReg   := io.out.pslverr
+-            prdataReg    := io.out.prdata
+-            state        := State.delay
+-            delayCounter := (r_scaled + rounding_comp) >> shiftBits
+-          }.otherwise {
+-            state        := State.waitResp
+-            delayCounter := r_scaled
+-          }
++
++  // 延迟系数 r 在仿真启动时通过 plusarg 传入: +soc_delay_q16=<round(r * 65536)>
++  // 未提供或 r <= 1 时完全直通
++  val shiftBits: Int = 16
++  val rQ16        = PlusArgsValue(UInt(64.W), "soc_delay_q16=%d", 0.U(64.W))
++  val oneQ16      = (1L << shiftBits).U(64.W)
++  val enableDelay = rQ16 > oneQ16
++
++  io.in.pready := false.B
++  // 已经在总线握手阶段等待了 1 拍，因此额外需要的延迟系数为 r - 1.0
++  val r_scaled      = Mux(enableDelay, rQ16 - oneQ16, 0.U(64.W))
++  val rounding_comp = (1L << (shiftBits - 1)).U
++
++  val delayCounter = RegInit(0.U(64.W))
++  val state        = RegInit(State.idle)
++  val pslverrReg   = RegInit(false.B)
++  val prdataReg    = RegInit(0.U(32.W))
++
++  switch(state) {
++    is(State.idle) {
++      when(io.in.penable && io.in.psel) {
++        when(io.out.pready) {
++          pslverrReg   := io.out.pslverr
++          prdataReg    := io.out.prdata
++          state        := State.delay
++          delayCounter := (r_scaled + rounding_comp) >> shiftBits
++        }.otherwise {
++          state        := State.waitResp
++          delayCounter := r_scaled
+         }
+       }
++    }
+ 
+-      is(State.waitResp) {
+-        delayCounter := delayCounter + r_scaled
++    is(State.waitResp) {
++      delayCounter := delayCounter + r_scaled
+ 
+-        when(io.out.pready) {
+-          pslverrReg := io.out.pslverr
+-          prdataReg  := io.out.prdata
+-          state      := State.delay
++      when(io.out.pready) {
++        pslverrReg := io.out.pslverr
++        prdataReg  := io.out.prdata
++        state      := State.delay
+ 
+-          delayCounter := (delayCounter + r_scaled + rounding_comp) >> shiftBits
+-        }
++        delayCounter := (delayCounter + r_scaled + rounding_comp) >> shiftBits
+       }
++    }
+ 
+-      is(State.delay) {
+-        io.out.psel    := false.B
+-        io.out.penable := false.B
+-
+-        when(delayCounter === 0.U) {
+-          io.in.pready  := true.B
+-          io.in.pslverr := pslverrReg
+-          io.in.prdata  := prdataReg
+-          state         := State.idle
+-        }.otherwise {
+-          delayCounter := delayCounter - 1.U
+-        }
++    is(State.delay) {
++      io.out.psel    := false.B
++      io.out.penable := false.B
++
++      when(delayCounter === 0.U) {
++        io.in.pready  := true.B
++        io.in.pslverr := pslverrReg
++        io.in.prdata  := prdataReg
++        state         := State.idle
++      }.otherwise {
++        delayCounter := delayCounter - 1.U
+       }
+     }
+   }
++
++  // 未启用延迟时覆盖上面所有驱动, 恢复直通
++  when(!enableDelay) {
++    io.out <> io.in
++  }
+ }
+ 
+ class APBDelayerWrapper(
+diff --git a/src/amba/AXI4Delayer.scala b/src/amba/AXI4Delayer.scala
+index e4bc76df..cd96a05e 100644
+--- a/src/amba/AXI4Delayer.scala
++++ b/src/amba/AXI4Delayer.scala
+@@ -2,6 +2,7 @@ package ysyx
+ 
+ import chisel3._
+ import chisel3.util._
++import chisel3.util.circt.PlusArgsValue
+ 
+ import org.chipsalliance.cde.config.Parameters
+ import freechips.rocketchip.amba._
+@@ -24,222 +25,227 @@ class AXI4DelayerChisel extends Module {
+   val io = IO(new AXI4DelayerIO)
+ 
+   io.out <> io.in
+-  val enableDelay = false
+-  val r:         Double = 10
+-  val shiftBits: Int    = 16
+-
+-  if (enableDelay) {
+-    val axiParams = io.in.params
+-
+-    // ------------------------------------------------------------------
+-    // 定点延迟系数
+-    //  - r_extra (= r-1): 用于 "握手发起那一拍已经算 1 拍" 的场景
+-    //    (ar.ready / 第一个 rvalid / aw.ready / b.valid)
+-    //  - r_full  (= r)  : 用于后续 rvalid 之间"固定间隔 r"的场景
+-    // ------------------------------------------------------------------
+-    val r_extra           = if (r > 1.0) r - 1.0 else 0.0
+-    val r_scaled_val      = math.round(r_extra * (1 << shiftBits)).toLong
+-    val r_scaled          = r_scaled_val.U
+-    val r_full_scaled_val = math.round(r * (1 << shiftBits)).toLong
+-    val r_full_scaled     = r_full_scaled_val.U
+-    val rounding_comp     = (1L << (shiftBits - 1)).U
+-
+-    def fixedToInt(v: UInt): UInt = (v + rounding_comp) >> shiftBits
+-
+-    object HsState extends ChiselEnum {
+-      val sIdle, sWait, sDelay = Value
+-    }
+ 
+-    // ==================================================================
+-    // 读通道 1: AR 握手延迟 (ar.ready)，逻辑等价于 APB 的 pready 延迟
+-    // ==================================================================
+-    val arState   = RegInit(HsState.sIdle)
+-    val arCounter = RegInit(0.U(64.W))
+-
+-    io.in.ar.ready := false.B
+-
+-    switch(arState) {
+-      is(HsState.sIdle) {
+-        when(io.in.ar.valid) { // t0: ar.valid 第一次有效
+-          when(io.out.ar.ready) {
+-            arCounter := fixedToInt(r_scaled) // n=1, 实际经过1拍*(r-1)
+-            arState   := HsState.sDelay
+-          }.otherwise {
+-            arState := HsState.sWait
+-          }
+-        }
+-      }
+-      is(HsState.sWait) {
+-        arCounter := arCounter + r_scaled
++  // 延迟系数 r (CPU 频率 / 设备频率) 在仿真启动时通过 plusarg 传入, 修改 r 无需重新生成 Verilog:
++  //   +soc_delay_q16=<round(r * 65536)>
++  // 未提供或 r <= 1 时完全直通, 与不加延迟时的行为逐周期一致
++  val shiftBits: Int = 16
++  val rQ16        = PlusArgsValue(UInt(64.W), "soc_delay_q16=%d", 0.U(64.W))
++  val oneQ16      = (1L << shiftBits).U(64.W)
++  val enableDelay = rQ16 > oneQ16
++
++  val axiParams = io.in.params
++
++  // ------------------------------------------------------------------
++  // 定点延迟系数
++  //  - r_extra (= r-1): 用于 "握手发起那一拍已经算 1 拍" 的场景
++  //    (ar.ready / 第一个 rvalid / aw.ready / b.valid)
++  //  - r_full  (= r)  : 用于后续 rvalid 之间"固定间隔 r"的场景
++  // ------------------------------------------------------------------
++  val r_scaled      = Mux(enableDelay, rQ16 - oneQ16, 0.U(64.W))
++  val r_full_scaled = rQ16
++  val rounding_comp = (1L << (shiftBits - 1)).U
++
++  def fixedToInt(v: UInt): UInt = (v + rounding_comp) >> shiftBits
++
++  object HsState extends ChiselEnum {
++    val sIdle, sWait, sDelay = Value
++  }
++
++  // ==================================================================
++  // 读通道 1: AR 握手延迟 (ar.ready)，逻辑等价于 APB 的 pready 延迟
++  // ==================================================================
++  val arState   = RegInit(HsState.sIdle)
++  val arCounter = RegInit(0.U(64.W))
++
++  io.in.ar.ready := false.B
++
++  switch(arState) {
++    is(HsState.sIdle) {
++      when(io.in.ar.valid) { // t0: ar.valid 第一次有效
+         when(io.out.ar.ready) {
+-          arCounter := fixedToInt(arCounter + r_scaled)
++          arCounter := fixedToInt(r_scaled) // n=1, 实际经过1拍*(r-1)
+           arState   := HsState.sDelay
+-        }
+-      }
+-      is(HsState.sDelay) {
+-        io.out.ar.valid := false.B
+-        when(arCounter === 0.U) {
+-          io.in.ar.ready := true.B
+-          arState        := HsState.sIdle
+         }.otherwise {
+-          arCounter := arCounter - 1.U
++          arState := HsState.sWait
+         }
+       }
+     }
+-
+-    // ==================================================================
+-    // 读通道 2: R 数据延迟 (支持 burst, 最多 8 拍)
+-    // ==================================================================
+-    class RBeat extends Bundle {
+-      val data  = new AXI4BundleR(axiParams)
+-      val extra = UInt(64.W) // 该拍转发前还需要额外延迟的周期数
++    is(HsState.sWait) {
++      arCounter := arCounter + r_scaled
++      when(io.out.ar.ready) {
++        arCounter := fixedToInt(arCounter + r_scaled)
++        arState   := HsState.sDelay
++      }
++    }
++    is(HsState.sDelay) {
++      io.out.ar.valid := false.B
++      when(arCounter === 0.U) {
++        io.in.ar.ready := true.B
++        arState        := HsState.sIdle
++      }.otherwise {
++        arCounter := arCounter - 1.U
++      }
+     }
++  }
+ 
+-    // flow=true: 队列为空时可以同周期 enq->deq, 减少不必要的额外延迟
+-    val rFifo = Module(new Queue(new RBeat, entries = 8, flow = true))
++  // ==================================================================
++  // 读通道 2: R 数据延迟 (支持 burst, 最多 8 拍)
++  // ==================================================================
++  class RBeat extends Bundle {
++    val data  = new AXI4BundleR(axiParams)
++    val extra = UInt(64.W) // 该拍转发前还需要额外延迟的周期数
++  }
+ 
+-    val rdActive    = RegInit(false.B)
+-    val beatCount   = RegInit(0.U(4.W))
+-    val prefixAcc   = RegInit(0.U(64.W)) // 用于第1拍: 从 t0 累加 r_extra
+-    val intervalAcc = RegInit(0.U(64.W)) // 用于第2拍起: 记录与上一拍的真实间隔(周期数)
++  // flow=true: 队列为空时可以同周期 enq->deq, 减少不必要的额外延迟
++  val rFifo = Module(new Queue(new RBeat, entries = 8, flow = true))
+ 
+-    when(arState === HsState.sIdle && io.in.ar.valid) { // 与 AR 共享同一个 t0
+-      rdActive  := true.B
+-      beatCount := 0.U
+-      prefixAcc := 0.U
+-    }
++  val rdActive    = RegInit(false.B)
++  val beatCount   = RegInit(0.U(4.W))
++  val prefixAcc   = RegInit(0.U(64.W)) // 用于第1拍: 从 t0 累加 r_extra
++  val intervalAcc = RegInit(0.U(64.W)) // 用于第2拍起: 记录与上一拍的真实间隔(周期数)
+ 
+-    // 下游给数据就立刻收, 避免我方的转发节奏污染"实际经过周期数"的测量
+-    rFifo.io.enq.valid     := io.out.r.valid
+-    rFifo.io.enq.bits.data := io.out.r.bits
+-    io.out.r.ready         := rFifo.io.enq.ready
++  when(arState === HsState.sIdle && io.in.ar.valid) { // 与 AR 共享同一个 t0
++    rdActive  := true.B
++    beatCount := 0.U
++    prefixAcc := 0.U
++  }
+ 
+-    val rPush = rFifo.io.enq.fire
+-    rFifo.io.enq.bits.extra := 0.U // 占位, 下面会在 push 时覆盖
++  // 下游给数据就立刻收, 避免我方的转发节奏污染"实际经过周期数"的测量
++  rFifo.io.enq.valid     := io.out.r.valid
++  rFifo.io.enq.bits.data := io.out.r.bits
++  io.out.r.ready         := rFifo.io.enq.ready
+ 
+-    when(rPush) {
+-      when(beatCount === 0.U) {
+-        // 第一拍: elapsed * (r-1)
+-        rFifo.io.enq.bits.extra := fixedToInt(prefixAcc)
+-      }.otherwise {
+-        // 后续拍: max(0, r - 实际间隔)
+-        val intervalFixed = intervalAcc << shiftBits
+-        val diff          = Mux(intervalFixed < r_full_scaled, r_full_scaled - intervalFixed, 0.U)
+-        rFifo.io.enq.bits.extra := fixedToInt(diff)
+-      }
+-      beatCount   := beatCount + 1.U
+-      intervalAcc := 0.U
+-      when(io.out.r.bits.last) {
+-        rdActive := false.B
+-      }
+-    }.elsewhen(rdActive) {
+-      when(beatCount === 0.U) {
+-        prefixAcc := prefixAcc + r_scaled
+-      }.otherwise {
+-        intervalAcc := intervalAcc + 1.U
+-      }
++  val rPush = rFifo.io.enq.fire
++  rFifo.io.enq.bits.extra := 0.U // 占位, 下面会在 push 时覆盖
++
++  when(rPush) {
++    when(beatCount === 0.U) {
++      // 第一拍: elapsed * (r-1)
++      rFifo.io.enq.bits.extra := fixedToInt(prefixAcc)
++    }.otherwise {
++      // 后续拍: max(0, r - 实际间隔)
++      val intervalFixed = intervalAcc << shiftBits
++      val diff          = Mux(intervalFixed < r_full_scaled, r_full_scaled - intervalFixed, 0.U)
++      rFifo.io.enq.bits.extra := fixedToInt(diff)
++    }
++    beatCount   := beatCount + 1.U
++    intervalAcc := 0.U
++    when(io.out.r.bits.last) {
++      rdActive := false.B
++    }
++  }.elsewhen(rdActive) {
++    when(beatCount === 0.U) {
++      prefixAcc := prefixAcc + r_scaled
++    }.otherwise {
++      intervalAcc := intervalAcc + 1.U
+     }
++  }
+ 
+-    // 出队 + 计数延迟 + 转发给上游
+-    val rFwdBusy    = RegInit(false.B)
+-    val rFwdCounter = RegInit(0.U(64.W))
+-    val rFwdReg     = Reg(new AXI4BundleR(axiParams))
++  // 出队 + 计数延迟 + 转发给上游
++  val rFwdBusy    = RegInit(false.B)
++  val rFwdCounter = RegInit(0.U(64.W))
++  val rFwdReg     = Reg(new AXI4BundleR(axiParams))
+ 
+-    rFifo.io.deq.ready := false.B
+-    io.in.r.valid      := false.B
+-    io.in.r.bits       := rFwdReg
++  rFifo.io.deq.ready := false.B
++  io.in.r.valid      := false.B
++  io.in.r.bits       := rFwdReg
+ 
+-    when(rFwdBusy) {
+-      when(rFwdCounter === 0.U) {
+-        io.in.r.valid := true.B
+-        when(io.in.r.ready) { rFwdBusy := false.B }
+-      }.otherwise {
+-        rFwdCounter := rFwdCounter - 1.U
+-      }
++  when(rFwdBusy) {
++    when(rFwdCounter === 0.U) {
++      io.in.r.valid := true.B
++      when(io.in.r.ready) { rFwdBusy := false.B }
+     }.otherwise {
+-      when(rFifo.io.deq.valid) {
+-        rFifo.io.deq.ready := true.B
+-        rFwdReg            := rFifo.io.deq.bits.data
+-        rFwdCounter        := rFifo.io.deq.bits.extra
+-        rFwdBusy           := true.B
+-      }
++      rFwdCounter := rFwdCounter - 1.U
+     }
++  }.otherwise {
++    when(rFifo.io.deq.valid) {
++      rFifo.io.deq.ready := true.B
++      rFwdReg            := rFifo.io.deq.bits.data
++      rFwdCounter        := rFifo.io.deq.bits.extra
++      rFwdBusy           := true.B
++    }
++  }
+ 
+-    // ==================================================================
+-    // 写通道 1: AW 握手延迟 (aw.ready), 与 AR 完全对称
+-    // ==================================================================
+-    val awState   = RegInit(HsState.sIdle)
+-    val awCounter = RegInit(0.U(64.W))
+-
+-    io.in.aw.ready := false.B
+-
+-    switch(awState) {
+-      is(HsState.sIdle) {
+-        when(io.in.aw.valid) {
+-          when(io.out.aw.ready) {
+-            awCounter := fixedToInt(r_scaled)
+-            awState   := HsState.sDelay
+-          }.otherwise {
+-            awState := HsState.sWait
+-          }
+-        }
+-      }
+-      is(HsState.sWait) {
+-        awCounter := awCounter + r_scaled
++  // ==================================================================
++  // 写通道 1: AW 握手延迟 (aw.ready), 与 AR 完全对称
++  // ==================================================================
++  val awState   = RegInit(HsState.sIdle)
++  val awCounter = RegInit(0.U(64.W))
++
++  io.in.aw.ready := false.B
++
++  switch(awState) {
++    is(HsState.sIdle) {
++      when(io.in.aw.valid) {
+         when(io.out.aw.ready) {
+-          awCounter := fixedToInt(awCounter + r_scaled)
++          awCounter := fixedToInt(r_scaled)
+           awState   := HsState.sDelay
+-        }
+-      }
+-      is(HsState.sDelay) {
+-        io.out.aw.valid := false.B
+-        when(awCounter === 0.U) {
+-          io.in.aw.ready := true.B
+-          awState        := HsState.sIdle
+         }.otherwise {
+-          awCounter := awCounter - 1.U
++          awState := HsState.sWait
+         }
+       }
+     }
+-
+-    // ==================================================================
+-    // 写通道 2: B 响应延迟, 不考虑突发, 与"第一个rvalid"逻辑同构
+-    // (w 通道直接 bulk-connect 透传, 不做延迟)
+-    // ==================================================================
+-    val wrActive  = RegInit(false.B)
+-    val bPrefix   = RegInit(0.U(64.W))
+-    val bFwdBusy  = RegInit(false.B)
+-    val bFwdCount = RegInit(0.U(64.W))
+-    val bFwdReg   = Reg(new AXI4BundleB(axiParams))
+-
+-    when(awState === HsState.sIdle && io.in.aw.valid) { // 与 AW 共享同一个 t0
+-      wrActive := true.B
+-      bPrefix  := 0.U
++    is(HsState.sWait) {
++      awCounter := awCounter + r_scaled
++      when(io.out.aw.ready) {
++        awCounter := fixedToInt(awCounter + r_scaled)
++        awState   := HsState.sDelay
++      }
+     }
++    is(HsState.sDelay) {
++      io.out.aw.valid := false.B
++      when(awCounter === 0.U) {
++        io.in.aw.ready := true.B
++        awState        := HsState.sIdle
++      }.otherwise {
++        awCounter := awCounter - 1.U
++      }
++    }
++  }
+ 
+-    io.out.b.ready := true.B
+-    val bArrived = io.out.b.valid && io.out.b.ready
++  // ==================================================================
++  // 写通道 2: B 响应延迟, 不考虑突发, 与"第一个rvalid"逻辑同构
++  // (w 通道直接 bulk-connect 透传, 不做延迟)
++  // ==================================================================
++  val wrActive  = RegInit(false.B)
++  val bPrefix   = RegInit(0.U(64.W))
++  val bFwdBusy  = RegInit(false.B)
++  val bFwdCount = RegInit(0.U(64.W))
++  val bFwdReg   = Reg(new AXI4BundleB(axiParams))
++
++  when(awState === HsState.sIdle && io.in.aw.valid) { // 与 AW 共享同一个 t0
++    wrActive := true.B
++    bPrefix  := 0.U
++  }
+ 
+-    when(bArrived) {
+-      bFwdReg   := io.out.b.bits
+-      bFwdCount := fixedToInt(bPrefix + r_scaled)
+-      bFwdBusy  := true.B
+-      wrActive  := false.B
+-    }.elsewhen(wrActive) {
+-      bPrefix := bPrefix + r_scaled
+-    }
++  io.out.b.ready := true.B
++  val bArrived = io.out.b.valid && io.out.b.ready
+ 
+-    io.in.b.valid := false.B
+-    io.in.b.bits  := bFwdReg
+-    when(bFwdBusy) {
+-      when(bFwdCount === 0.U) {
+-        io.in.b.valid := true.B
+-        when(io.in.b.ready) { bFwdBusy := false.B }
+-      }.otherwise {
+-        bFwdCount := bFwdCount - 1.U
+-      }
++  when(bArrived) {
++    bFwdReg   := io.out.b.bits
++    bFwdCount := fixedToInt(bPrefix + r_scaled)
++    bFwdBusy  := true.B
++    wrActive  := false.B
++  }.elsewhen(wrActive) {
++    bPrefix := bPrefix + r_scaled
++  }
++
++  io.in.b.valid := false.B
++  io.in.b.bits  := bFwdReg
++  when(bFwdBusy) {
++    when(bFwdCount === 0.U) {
++      io.in.b.valid := true.B
++      when(io.in.b.ready) { bFwdBusy := false.B }
++    }.otherwise {
++      bFwdCount := bFwdCount - 1.U
+     }
+   }
++
++  // 未启用延迟时覆盖上面所有驱动, 恢复直通
++  when(!enableDelay) {
++    io.out <> io.in
++  }
+ }
+ 
+ class AXI4DelayerWrapper(
+-- 
+2.43.0
+

@@ -1,7 +1,7 @@
 From 26018e0bb397ace069035a3da22182d6d38d45e4 Mon Sep 17 00:00:00 2001
 From: Sun Haoyi <2991339684@qq.com>
 Date: Tue, 14 Jul 2026 00:18:45 +0800
-Subject: [PATCH 2/2] fix
+Subject: [PATCH] fix
 
 ---
  .vscode/settings.json                         |   5 +
