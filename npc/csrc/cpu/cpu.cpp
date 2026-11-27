@@ -2,7 +2,6 @@
 #include "include/trace.h"
 #include "include/CPU.h"
 #include "config.h"
-#include "VysyxSoCFull___024root.h" 
 #include <chrono>
 #ifdef USE_NVBOARD
 #include "nvboard.h"
@@ -142,11 +141,6 @@ bool CPU::execute_once()
     fst_dump_once();
 #endif
 
-#if USE_YSYXSOC
-    // 性能计数采样：直接通过 top->rootp-> 读取 ysyxSoC 层级信号，不再走 dpic
-    sample_performance_counters(top);
-#endif
-
     // ================= 性能监控与超时管理 =================
     if (cycle_count % 500000 == 0) 
     {
@@ -250,9 +244,6 @@ bool CPU::execute_once()
 #endif
 
 #ifdef ENABLE_DIFFTEST
-        // ---- 实验: 用层次信号(hier)读取 dut GPR, 替代 dpic_save_gprs ----
-        // 这里在 difftest->step() 之前把 dut_CPU_state.gpr 用 top->rootp-> 读到的
-        // regFile_<i> 覆盖掉, 若该值正确, difftest 仍应通过(证明可不经 dpic 读 GPR)。
         if (difftest->in_mismatch)
         {
             if (difftest->steps_after_mismatch-- > 0)

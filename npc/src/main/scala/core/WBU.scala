@@ -72,4 +72,23 @@ class WBU extends Module {
   io.dpic_memWdata  := io.in.bits.dpic_memWdata
   io.dpic_memRValid := io.in.bits.dpic_memRValid
   io.dpic_memWValid := io.in.bits.dpic_memWValid
+
+  // 性能计数
+  Perf.acc("instrs", io.in.valid) // stable 指标, 不可删除
+  Perf.seq(
+    "commit",
+    io.in.valid,
+    Seq(
+      "r"      -> (ctrl.pcit === PfmCntInstType.R),
+      "i"      -> (ctrl.pcit === PfmCntInstType.I),
+      "load"   -> (ctrl.pcit === PfmCntInstType.L),
+      "store"  -> (ctrl.pcit === PfmCntInstType.S),
+      "branch" -> (ctrl.pcit === PfmCntInstType.B),
+      "upper"  -> (ctrl.pcit === PfmCntInstType.U),
+      "jump"   -> (ctrl.pcit === PfmCntInstType.J),
+      "csr"    -> (ctrl.pcit === PfmCntInstType.CSR),
+      "sys"    -> (ctrl.pcit === PfmCntInstType.SYS)
+    )
+  )
+  Perf.acc("wbu_redirects", io.redirectEn) // 异常 / mret 引起的冲刷
 }

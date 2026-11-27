@@ -210,3 +210,6 @@ mi-soc:
 
 
 .PHONY: rt rt-soc mi mi-soc
+
+
+perf:

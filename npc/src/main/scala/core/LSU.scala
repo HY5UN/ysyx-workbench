@@ -165,4 +165,11 @@ class LSU     extends Module  {
     io.out.bits.ctrl.excType  := ctrl.excType
     io.out.bits.ctrl.excValid := true.B
   }
+
+  // 性能计数 (*_cycles 为从发出请求到收到响应的周期数)
+  Perf.acc("lsu_reads", io.axi.r.valid && io.axi.r.ready)
+  Perf.acc("lsu_read_cycles", state === State.sArWait || state === State.sRWait)
+  Perf.acc("lsu_writes", io.axi.b.valid && io.axi.b.ready)
+  Perf.acc("lsu_write_cycles", state === State.sAwWait || state === State.sBWait)
+  Perf.acc("lsu_stall", !io.in.ready)
 }

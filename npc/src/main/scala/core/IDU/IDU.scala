@@ -184,6 +184,11 @@ class IDU extends Module {
   io.out.valid := io.in.valid && !io.raw.stall
   io.in.ready  := !io.raw.stall
 
+  // 性能计数
+  Perf.acc("idu_empty", !io.in.valid) // 前端没有送来指令
+  Perf.acc("idu_raw_stall", io.in.valid && io.raw.stall)
+  Perf.acc("idu_raw_stall_bubble", !io.in.valid && io.raw.stall) // 气泡的残留译码结果触发的伪 RAW 阻塞
+
   when(io.in.bits.excValid) {
     io.out.bits.ctrl.excType  := io.in.bits.excType
     io.out.bits.ctrl.excValid := true.B

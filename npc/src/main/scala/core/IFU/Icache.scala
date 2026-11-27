@@ -20,14 +20,11 @@ class ICache(cacheSizeB: Int = 32, blockSizeB: Int = 4, assoc: Int = 1) extends 
     val in  = Flipped(Decoupled(new IFU2ICA))
 
     val fenceiValid = Input(Bool())
-
-    val dpic_miss = Output(Bool())
   })
   val pc   = io.in.bits.pc
   val inst = io.out.bits.inst
 
   DriveZeroSinks(io.axi)
-  io.dpic_miss := false.B
 
   // 参数计算
   require(isPow2(assoc), "PLRU 实现要求 assoc 为 2 的幂")
@@ -102,7 +99,6 @@ class ICache(cacheSizeB: Int = 32, blockSizeB: Int = 4, assoc: Int = 1) extends 
         if (assoc > 1) PLRU.access(plruBits.get(index), wayHitIdx)
 
       }.elsewhen(io.in.valid) {
-        io.dpic_miss                := true.B
         // io.out.valid                := false.B
         // io.in.ready                 := false.B
         refillOffset                := 0.U
@@ -139,5 +135,11 @@ class ICache(cacheSizeB: Int = 32, blockSizeB: Int = 4, assoc: Int = 1) extends 
   when(io.fenceiValid) {
     validArr := 0.U.asTypeOf(validArr)
   }
+
+  // 性能计数
+  Perf.acc("ifu_fetched", io.in.fire) // 送入译码的指令数 (含之后被冲刷的)
+  Perf.acc("icache_misses", state === State.sIdle && io.in.valid && !hit)
+  Perf.acc("icache_refills", io.axi.r.valid && io.axi.r.ready && io.axi.r.last)
+  Perf.acc("icache_refill_cycles", state =/= State.sIdle) // 从发出读请求到最后一拍数据
 
 }

@@ -120,11 +120,12 @@ class ysyx_26010036 extends Module {
   ica.io.fenceiValid := exu.io.fenceiValid
 
 
-  // dpic 
+  // dpic
   val enableDpic = sys.env.getOrElse("ENABLE_DPIC", "1") == "1"
   if (enableDpic) {
-    val dpic = Module(new ysyx_26010036_DPICModule())
-    dpic.io.ebreak := wbu.io.excValid && wbu.io.excType === ExceptionType.Breakpoint
+    val ebreak = wbu.io.excValid && wbu.io.excType === ExceptionType.Breakpoint
+    val dpic   = Module(new ysyx_26010036_DPICModule())
+    dpic.io.ebreak := ebreak
     dpic.io.clk    := clock.asBool
 
     // difftest
@@ -141,39 +142,12 @@ class ysyx_26010036 extends Module {
     dpic.io.memWValid     := RegEnable(wbu.io.dpic_memWValid, wbu.io.in.valid)
     dpic.io.tag           := RegEnable(wbu.io.dpic_tag, wbu.io.in.valid)
 
-    
-
-  val pf_pfm_begin        = RegNext(ifu.io.out.bits.pc >= "ha0000000".U && ifu.io.out.valid)
-  val pf_if_miss          = RegNext(ica.io.dpic_miss)
-  val pf_if_finish        = RegNext(ifu.io.out.fire)
-  val pf_ifu_nvalid       = RegNext(!ifu.io.out.valid)
-  val pf_if_bus_req       = RegNext(ica.io.axi.ar.valid && ica.io.axi.ar.ready)
-  val pf_if_bus_resp      = RegNext(ica.io.axi.r.valid && ica.io.axi.r.ready && ica.io.axi.r.last)
-  val pf_idu_raw          = RegNext(idu.io.raw.stall)
-  val pf_branch_correct   = RegNext(exu.io.out.fire && exu.io.dpic_branchCorrect)
-  val pf_lsu_r_begin      = RegNext(lsu.io.axi.ar.valid && lsu.io.axi.ar.ready)
-  val pf_lsu_r_finish     = RegNext(lsu.io.axi.r.valid && lsu.io.axi.r.ready && lsu.io.axi.r.last)
-  val pf_lsu_w_begin      = RegNext(lsu.io.axi.aw.valid && lsu.io.axi.aw.ready)
-  val pf_lsu_w_finish     = RegNext(lsu.io.axi.b.valid && lsu.io.axi.b.ready)
-  val pf_lsu_nvalid       = RegNext(!lsu.io.in.ready)
-  val pf_wbu_valid        = RegNext(wbu.io.in.valid)
-  val pf_inst_type        = RegNext(wbu.io.in.bits.ctrl.pcit.asUInt)
-
-  dontTouch(pf_pfm_begin)
-  dontTouch(pf_if_miss)
-  dontTouch(pf_if_finish)
-  dontTouch(pf_ifu_nvalid)
-  dontTouch(pf_if_bus_req)
-  dontTouch(pf_if_bus_resp)
-  dontTouch(pf_idu_raw)
-  dontTouch(pf_branch_correct)
-  dontTouch(pf_lsu_r_begin)
-  dontTouch(pf_lsu_r_finish)
-  dontTouch(pf_lsu_w_begin)
-  dontTouch(pf_lsu_w_finish)
-  dontTouch(pf_lsu_nvalid)
-  dontTouch(pf_wbu_valid)
-  dontTouch(pf_inst_type)
+    // 性能计数器: 各模块通过 Perf.acc 声明, 这里统一生成并在 ebreak 时报告给仿真器
+    // 窗口从第一次取到 0xa0000000 以上的指令开始 (跳过 bootloader), 见 perf-interface.md
+    Perf.collect(
+      begin = ifu.io.out.valid && ifu.io.out.bits.pc >= "ha0000000".U,
+      dump  = ebreak
+    )
   }
 }
 

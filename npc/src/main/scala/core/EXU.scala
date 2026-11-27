@@ -20,8 +20,6 @@ class EXU extends Module {
     // val branch = Output(new BranchInfo) // unused
 
     val fenceiValid = Output(Bool())
-
-    val dpic_branchCorrect = Output(Bool())
   })
   val ctrl = io.in.bits.ctrl
 
@@ -82,8 +80,15 @@ class EXU extends Module {
     is(CsrSel.ALU) { io.out.bits.csrWdata := alu.io.result }
   }
 
-  io.out.bits.dpic_npc  := io.redirectPc
-  io.dpic_branchCorrect := branchCorrect
+  io.out.bits.dpic_npc := io.redirectPc
+
+  // 性能计数 (在 EXU 离开时统计, 每条指令只计一次)
+  val perfFire = io.out.valid && io.out.ready && !ctrl.excValid
+  val isBranch = ctrl.pcSel === PcSel.BRANCH
+  Perf.acc("bp_branches", perfFire && isBranch)
+  Perf.acc("bp_mispredicts", perfFire && isBranch && !branchCorrect)
+  Perf.acc("bp_jumps", perfFire && (ctrl.pcSel === PcSel.IMM || ctrl.pcSel === PcSel.RS1))
+  Perf.acc("exu_redirects", perfFire && io.redirectEn)
 
 }
 
