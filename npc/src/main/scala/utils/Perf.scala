@@ -1,8 +1,6 @@
 package top
 
 import chisel3._
-import chisel3.reflect.DataMirror
-import chisel3.util.experimental.BoringUtils
 
 import scala.collection.mutable.ListBuffer
 
@@ -27,7 +25,7 @@ import scala.collection.mutable.ListBuffer
   * ENABLE_DPIC=0 (综合 / iverilog) 时所有调用为空操作, 不产生任何硬件.
   */
 object Perf {
-  val enabled: Boolean = sys.env.getOrElse("ENABLE_DPIC", "1") == "1"
+  private def enabled = Sim.enabled
 
   private val namePattern = "[a-z][a-z0-9_]*"
   private val reserved    = Set("cycles")
@@ -72,10 +70,7 @@ object Perf {
       when(active) { cnt := cnt + inc }
       (name, cnt)
     }
-    def tap(sig: UInt): UInt =
-      if (DataMirror.isVisible(sig)) sig else BoringUtils.tapAndRead(sig)
-
-    val counters = counter("cycles", 1.U) +: entries.toSeq.map { case (name, sig) => counter(name, tap(sig)) }
+    val counters = counter("cycles", 1.U) +: entries.toSeq.map { case (name, sig) => counter(name, Sim.tap(sig)) }
     val consts   = params.toSeq
     entries.clear()
     params.clear()

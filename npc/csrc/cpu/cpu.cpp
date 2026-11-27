@@ -8,6 +8,7 @@
 #endif
 
 static bool dpic_ebreak_triggered = false;
+static uint32_t ebreak_pc = 0;
 static bool dpic_inst_finish_flag = false;
 static std::chrono::steady_clock::time_point prog_start = std::chrono::steady_clock::now();
 static std::chrono::steady_clock::time_point last_print = prog_start;
@@ -113,7 +114,7 @@ bool CPU::execute(uint64_t steps)
     {
         if (!execute_once())
         {
-            printf("CPU execution failed at PC = 0x%08x\n", dut_CPU_state.nextPc);
+            printf("CPU execution failed at PC = 0x%08x\n", pc);
 
             return false;
         }
@@ -152,7 +153,7 @@ bool CPU::execute_once()
         {
             printf("\n======================================================\n");
             printf(">>> [TIMEOUT] 仿真已运行 %ld 分钟，达到最大允许时长！\n", elapsed_mins);
-            printf(">>> 强制停机！(PC = 0x%08x)\n", dut_CPU_state.nextPc);
+            printf(">>> 强制停机！(最近提交 PC = 0x%08x)\n", pc);
             printf("======================================================\n");
             exit(1); 
         }
@@ -186,7 +187,7 @@ bool CPU::execute_once()
             reg_print();
             printf(">>> HIT BAD TRAP! x10 = 0x%08x\n", dut_CPU_state.gpr[10]);
         }
-        printf(">>> pc= 0x%08x  总周期=%llu  总指令=%llu    ipc=%.4f\n", dut_CPU_state.nextPc, cycle_count, inst_count, (float)inst_count / cycle_count);
+        printf(">>> pc= 0x%08x  总周期=%llu  总指令=%llu    ipc=%.4f\n", ebreak_pc, cycle_count, inst_count, (float)inst_count / cycle_count);
 #ifdef RECORD_PCTRACE
         if (pctrace_write_close())
         {
@@ -269,9 +270,10 @@ bool CPU::execute_once()
     return true;
 }
 
-void dpic_ebreak()
+void dpic_ebreak(int pc)
 {
     dpic_ebreak_triggered = true;
+    ebreak_pc = (uint32_t)pc;
 }
 void dpic_inst_finish()
 {

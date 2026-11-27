@@ -33,7 +33,7 @@ DiffTest::DiffTest()
     dut_CPU_state.nextPc = 0x80000000;
 #endif
     difftest_init(&dut_CPU_state);
-
+    ref_pc = dut_CPU_state.nextPc;
 }
 
 DiffTest::~DiffTest()
@@ -44,16 +44,24 @@ DiffTest::~DiffTest()
 bool DiffTest::step()
 {
     total_step_count++;
-    difftest_exec(1);
-    difftest_regcpy(&ref_CPU_state, DIFFTEST_TO_DUT);
-
     bool mismatch = false;
-    if (ref_CPU_state.nextPc != dut_CPU_state.nextPc)
+
+    // 本条提交指令的 pc 必须等于 REF 执行上一条之后的 pc
+    // (跳转目标出错时, 在错误目标处的指令提交时报告)
+    if (cpu->pc != ref_pc)
     {
-        printf("\n[NPC] Difftest(PC: 0x%08x Tag: 0x%02x Step: %lld Cycle: %lld): nextPC mismatch: DUT=0x%08x, REF=0x%08x\n",
-               cpu->pc, cpu->pc_tag, total_step_count, cpu->cycle_count, dut_CPU_state.nextPc, ref_CPU_state.nextPc);
+        printf("\n[NPC] Difftest(PC: 0x%08x Tag: 0x%02x Step: %lld Cycle: %lld): PC mismatch: DUT=0x%08x, REF=0x%08x\n",
+               cpu->pc, cpu->pc_tag, total_step_count, cpu->cycle_count, cpu->pc, ref_pc);
         mismatch = true;
     }
+
+    // REF 访问 MMIO 时 (nemu/src/cpu/difftest/ref.c 的 skip_once) 会用 dut_CPU_state
+    // 整体覆盖自身状态, 其中 nextPc 作为 REF 的 pc. 只有 load/store 会访问 MMIO,
+    // 下一条 pc 必为 pc + 4
+    dut_CPU_state.nextPc = cpu->pc + 4;
+    difftest_exec(1);
+    difftest_regcpy(&ref_CPU_state, DIFFTEST_TO_DUT);
+    ref_pc = ref_CPU_state.nextPc;
 
     for (int i = 0; i < 16; i++)
     {
@@ -135,46 +143,31 @@ bool DiffTest::step()
     return !mismatch;
 }
 
-void dpic_save_cpu_state(int nextPC, int pc, char pc_tag, int inst, int memAddr, int memRdata, int memWdata, svBit memRValid, svBit memWValid, int csr_0, int csr_1, int csr_2, int csr_3)
+// ==========================================
+// DPI-C: 由 RTL 生成的 ysyx_26010036_Difftest 在每条指令提交的下一拍调用
+// (npc/src/main/scala/utils/Difftest.scala), 顺序为 dpic_gpr / dpic_csr -> dpic_commit
+// ==========================================
+extern "C" void dpic_gpr(int idx, int value)
 {
-    dut_CPU_state.nextPc = (word_t)nextPC;
-    dut_CPU_state.memAddr = (word_t)memAddr;
-    dut_CPU_state.memRdata = (word_t)memRdata;
-    dut_CPU_state.memWdata = (word_t)memWdata;
-    dut_CPU_state.memRValid = (bool)memRValid;
-    dut_CPU_state.memWValid = (bool)memWValid;
-
-    dut_CPU_state.csr[0] = (word_t)csr_0;
-    dut_CPU_state.csr[1] = (word_t)csr_1;
-    dut_CPU_state.csr[2] = (word_t)csr_2;
-    dut_CPU_state.csr[3] = (word_t)csr_3;
-
-    cpu->pc = (word_t)pc;
-    cpu->pc_tag = (uint8_t)pc_tag;
-    cpu->nextPc = (word_t)nextPC;
-    cpu->inst = (word_t)inst;
+    if (idx >= 0 && idx < 32)
+        dut_CPU_state.gpr[idx] = (word_t)value;
 }
 
-void dpic_save_gprs(
-    int gpr0, int gpr1, int gpr2, int gpr3,
-    int gpr4, int gpr5, int gpr6, int gpr7,
-    int gpr8, int gpr9, int gpr10, int gpr11,
-    int gpr12, int gpr13, int gpr14, int gpr15)
+extern "C" void dpic_csr(int idx, int value)
 {
-    dut_CPU_state.gpr[0] = (word_t)gpr0;
-    dut_CPU_state.gpr[1] = (word_t)gpr1;
-    dut_CPU_state.gpr[2] = (word_t)gpr2;
-    dut_CPU_state.gpr[3] = (word_t)gpr3;
-    dut_CPU_state.gpr[4] = (word_t)gpr4;
-    dut_CPU_state.gpr[5] = (word_t)gpr5;
-    dut_CPU_state.gpr[6] = (word_t)gpr6;
-    dut_CPU_state.gpr[7] = (word_t)gpr7;
-    dut_CPU_state.gpr[8] = (word_t)gpr8;
-    dut_CPU_state.gpr[9] = (word_t)gpr9;
-    dut_CPU_state.gpr[10] = (word_t)gpr10;
-    dut_CPU_state.gpr[11] = (word_t)gpr11;
-    dut_CPU_state.gpr[12] = (word_t)gpr12;
-    dut_CPU_state.gpr[13] = (word_t)gpr13;
-    dut_CPU_state.gpr[14] = (word_t)gpr14;
-    dut_CPU_state.gpr[15] = (word_t)gpr15;
+    if (idx >= 0 && idx < 100)
+        dut_CPU_state.csr[idx] = (word_t)value;
+}
+
+extern "C" void dpic_commit(int pc, int inst, char tag, int mem_addr, int mem_rdata, int mem_wdata, svBit mem_rvalid, svBit mem_wvalid)
+{
+    dut_CPU_state.memAddr = (word_t)mem_addr;
+    dut_CPU_state.memRdata = (word_t)mem_rdata;
+    dut_CPU_state.memWdata = (word_t)mem_wdata;
+    dut_CPU_state.memRValid = (bool)mem_rvalid;
+    dut_CPU_state.memWValid = (bool)mem_wvalid;
+
+    cpu->pc = (word_t)pc;
+    cpu->pc_tag = (uint8_t)tag;
+    cpu->inst = (word_t)inst;
 }

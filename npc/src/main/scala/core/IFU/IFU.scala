@@ -3,10 +3,9 @@ import chisel3._
 import chisel3.util._
 
 class IFU2ICA extends Bundle {
-  val pc       = UInt(32.W)
-  val flush    = Output(Bool())
-  val dpic_tag = UInt(8.W)
-
+  val pc    = UInt(32.W)
+  val flush = Output(Bool())
+  val debug = Option.when(Sim.enabled)(new DebugInfo)
 }
 
 class IFU extends Module {
@@ -22,21 +21,25 @@ class IFU extends Module {
   val pc     = RegInit(initPc.U(32.W))
   val pc4    = WireInit((pc + 4.U)(31, 0))
 
-  val dpic_tagReg = RegInit(0.U(8.W))
-
-  io.out.bits.pc       := pc
-  io.out.bits.dpic_tag := dpic_tagReg
-  io.out.valid         := false.B
-  io.out.bits.flush    := io.redirectEn
+  io.out.bits.pc    := pc
+  io.out.valid      := false.B
+  io.out.bits.flush := io.redirectEn
 
   when(io.redirectEn) {
     pc := io.redirectPc
   }.otherwise {
     io.out.valid := true.B
     when(io.out.fire) {
-      pc          := pc4
-      dpic_tagReg := dpic_tagReg + 1.U
+      pc := pc4
     }
+  }
+
+  // 调试信息: 取指序号, 其余字段由 LSU 填写
+  io.out.bits.debug.foreach { d =>
+    val tag = RegInit(0.U(8.W))
+    when(io.out.fire) { tag := tag + 1.U }
+    d     := 0.U.asTypeOf(d)
+    d.tag := tag
   }
 }
 

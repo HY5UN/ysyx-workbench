@@ -6,7 +6,6 @@ import chisel3.util._
 class EXU2LSU extends IDU2EXU {
   val result   = UInt(32.W)
   val csrWdata = UInt(32.W)
-  val dpic_npc = UInt(32.W)
 }
 
 class EXU extends Module {
@@ -79,8 +78,6 @@ class EXU extends Module {
     is(CsrSel.RS1) { io.out.bits.csrWdata := io.in.bits.rdata1 }
     is(CsrSel.ALU) { io.out.bits.csrWdata := alu.io.result }
   }
-
-  io.out.bits.dpic_npc := io.redirectPc
 
   // 性能计数 (在 EXU 离开时统计, 每条指令只计一次)
   val perfFire = io.out.valid && io.out.ready && !ctrl.excValid

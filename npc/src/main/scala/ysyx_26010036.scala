@@ -120,27 +120,12 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
   ica.io.fenceiValid := exu.io.fenceiValid
 
 
-  // dpic
-  val enableDpic = sys.env.getOrElse("ENABLE_DPIC", "1") == "1"
-  if (enableDpic) {
+  // 仿真专用: difftest 与性能计数器, 各模块内部登记, 这里统一收集 (ENABLE_DPIC=0 时不生成)
+  if (Sim.enabled) {
     val ebreak = wbu.io.excValid && wbu.io.excType === ExceptionType.Breakpoint
-    val dpic   = Module(new ysyx_26010036_DPICModule())
-    dpic.io.ebreak := ebreak
-    dpic.io.clk    := clock.asBool
 
-    // difftest
-    dpic.io.difftest_step := RegNext(wbu.io.in.valid)
-    dpic.io.nextPC        := RegEnable(Mux(wbu.io.redirectEn, wbu.io.redirectPc, wbu.io.in.bits.dpic_npc), wbu.io.in.valid)
-    dpic.io.pc            := RegEnable(wbu.io.dpic_pc, wbu.io.in.valid)
-    dpic.io.inst          := RegEnable(wbu.io.dpic_inst, wbu.io.in.valid)
-    dpic.io.gpr           := gpr.io.regs
-    dpic.io.csr           := csr.io.dpic
-    dpic.io.memAddr       := RegEnable(wbu.io.dpic_memAddr, wbu.io.in.valid)
-    dpic.io.memRdata      := RegEnable(wbu.io.dpic_memRdata, wbu.io.in.valid)
-    dpic.io.memWdata      := RegEnable(wbu.io.dpic_memWdata, wbu.io.in.valid)
-    dpic.io.memRValid     := RegEnable(wbu.io.dpic_memRValid, wbu.io.in.valid)
-    dpic.io.memWValid     := RegEnable(wbu.io.dpic_memWValid, wbu.io.in.valid)
-    dpic.io.tag           := RegEnable(wbu.io.dpic_tag, wbu.io.in.valid)
+    // difftest: 无窗口, 从第一条提交开始; ebreak 时结束仿真
+    Difftest.collect(ebreak)
 
     // 性能计数器: 各模块通过 Perf.acc 声明, 这里统一生成并在 ebreak 时报告给仿真器
     // 窗口从第一次取到 0xa0000000 以上的指令开始 (跳过 bootloader), 见 perf-interface.md

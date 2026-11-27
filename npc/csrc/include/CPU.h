@@ -18,9 +18,9 @@ public:
     long long cycle_count = 0; 
     long long inst_count = 0;
 
+    // 最近一条提交的指令 (由 dpic_commit 更新)
     uint32_t pc;
     uint8_t pc_tag;
-    uint32_t nextPc;
     uint32_t inst;
     uint32_t is_branch;
     
@@ -31,5 +31,5 @@ private:
 
 extern CPU *cpu;
 
-void dpic_ebreak();
+void dpic_ebreak(int pc);
 void dpic_inst_finish();

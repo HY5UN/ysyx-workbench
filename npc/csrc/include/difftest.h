@@ -43,6 +43,7 @@ public:
 
 private:
     long long total_step_count = 0;
+    word_t ref_pc; // REF 下一条要执行的指令的 pc
 
     void *handle;
     CPU_State ref_CPU_state;

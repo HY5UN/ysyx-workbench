@@ -39,13 +39,9 @@ int mem_read(int addr)
     }
 
 #ifdef ENABLE_MTRACE
-    if (cpu->nextPc != addr)
-    {
-        char msg[64];
-        sprintf(msg, "[R addr=0x%08x: 0x%08x]", addr, data);
-        mtrace_record(msg);
-    }
-    
+    char msg[64];
+    sprintf(msg, "[R addr=0x%08x: 0x%08x]", addr, data);
+    mtrace_record(msg);
 #endif
 
 // printf("mem_read: addr=0x%08x, data=0x%08x\n", addr, data);

@@ -2,13 +2,7 @@ package top
 
 import chisel3._
 import chisel3.util._
-class LSU2WBU extends EXU2LSU {
-  val dpic_memAddr   = UInt(32.W)
-  val dpic_memRdata  = UInt(32.W)
-  val dpic_memWdata  = UInt(32.W)
-  val dpic_memRValid = Bool()
-  val dpic_memWValid = Bool()
-}
+class LSU2WBU extends EXU2LSU
 class LSU     extends Module  {
   val io = IO(new Bundle {
     val in  = Flipped(Decoupled(new EXU2LSU))
@@ -21,9 +15,10 @@ class LSU     extends Module  {
 
   io.out.valid := false.B
   io.in.ready  := false.B
-
-  io.out.bits.dpic_memRValid := false.B
-  io.out.bits.dpic_memWValid := false.B
+  io.out.bits.debug.foreach { d =>
+    d.memRValid := false.B
+    d.memWValid := false.B
+  }
 
   // 组合逻辑解码
   val in      = io.in.bits
@@ -64,8 +59,6 @@ class LSU     extends Module  {
   )
 
   // 状态机控制AXI4读写事务
-
-  val memRdataReg = Reg(UInt(32.W))
   object State extends ChiselEnum {
     val sIdle, sArWait, sAwWait, sRWait, sBWait = Value
   }
@@ -135,7 +128,7 @@ class LSU     extends Module  {
           io.out.bits.ctrl.excValid := true.B
         }
 
-        io.out.bits.dpic_memRValid := true.B
+        io.out.bits.debug.foreach(_.memRValid := true.B)
       }
     }
     is(State.sBWait) {
@@ -148,7 +141,7 @@ class LSU     extends Module  {
           io.out.bits.ctrl.excValid := true.B
         }
 
-        io.out.bits.dpic_memWValid := true.B
+        io.out.bits.debug.foreach(_.memWValid := true.B)
       }
     }
 
@@ -157,9 +150,13 @@ class LSU     extends Module  {
   when(ctrl.rdSel === RdSel.MEM) {
     io.out.bits.gprWdata := memReadData
   }
-  io.out.bits.dpic_memAddr  := memAddr
-  io.out.bits.dpic_memRdata := memRdataReg
-  io.out.bits.dpic_memWdata := in.rdata2
+
+  // 调试信息 (valid 在收到响应那拍置 1)
+  io.out.bits.debug.foreach { d =>
+    d.memAddr  := memAddr
+    d.memRdata := memReadData
+    d.memWdata := in.rdata2
+  }
 
   when(ctrl.excValid) {
     io.out.bits.ctrl.excType  := ctrl.excType
