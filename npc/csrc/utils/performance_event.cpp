@@ -6,8 +6,15 @@
 // 微结构参数由 Perf.param 声明, 在同一时刻通过 perf_param(name, value) 报告.
 // 这里不需要为某个具体计数器写代码: 仪表盘中缺少输入的指标会自动跳过,
 // 所有计数器都会出现在末尾的完整列表中.
+//
+// 给出 PERF_JSON=<path> 时, 在仪表盘之后把全部数据写成 JSON (schema 1),
+// 格式见 npc/resource/doc/perf-interface.md. 仪表盘只供人阅读, 机器只读 JSON.
 // ==========================================
+#include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -137,4 +144,152 @@ void print_performance_counters()
 //   for (const auto &kv : counters)
 //     line(kv.first, std::to_string(kv.second));
 //   std::cout << bar;
+}
+
+// ==========================================
+// JSON 输出 (schema 1)
+// ==========================================
+static const int PERF_SCHEMA = 1;
+static const auto perf_t0 = std::chrono::steady_clock::now();
+
+// 命令行参数 PERF_<KEY>=<value>, 由 make perf 传入: JSON COMMIT DIRTY BENCH ARGS CPU_MHZ DEV_MHZ
+static std::map<std::string, std::string> perf_args;
+static bool has_soc_delay = false;
+static uint64_t soc_delay_q16 = 0;
+static const char *perf_result = nullptr;
+
+bool perf_parse_arg(const std::string &arg)
+{
+  if (arg.compare(0, 5, "PERF_") == 0)
+  {
+    size_t eq = arg.find('=');
+    if (eq == std::string::npos)
+      return false;
+    perf_args[arg.substr(5, eq - 5)] = arg.substr(eq + 1);
+    return true;
+  }
+  // 与 delayer 读取的是同一个 plusarg, 记录实际使用的访存延迟系数
+  const std::string delay = "+soc_delay_q16=";
+  if (arg.compare(0, delay.size(), delay) == 0)
+  {
+    has_soc_delay = true;
+    soc_delay_q16 = strtoull(arg.c_str() + delay.size(), nullptr, 10);
+    return true;
+  }
+  return false;
+}
+
+void perf_set_result(bool good_trap) { perf_result = good_trap ? "good_trap" : "bad_trap"; }
+
+static std::string arg_or(const char *key, const std::string &dflt = "")
+{
+  auto it = perf_args.find(key);
+  return it == perf_args.end() ? dflt : it->second;
+}
+
+static std::string json_str(const std::string &s)
+{
+  std::string out = "\"";
+  for (unsigned char c : s)
+  {
+    switch (c)
+    {
+    case '"': out += "\\\""; break;
+    case '\\': out += "\\\\"; break;
+    case '\n': out += "\\n"; break;
+    case '\t': out += "\\t"; break;
+    default:
+      if (c < 0x20)
+      {
+        char buf[8];
+        snprintf(buf, sizeof(buf), "\\u%04x", c);
+        out += buf;
+      }
+      else
+        out += (char)c;
+    }
+  }
+  return out + "\"";
+}
+
+static std::string json_num(double v, int prec)
+{
+  char buf[64];
+  snprintf(buf, sizeof(buf), "%.*f", prec, v);
+  return buf;
+}
+
+// 数字参数: 能完整解析为数字时原样输出, 否则为 null
+static std::string json_num_arg(const char *key, double *out)
+{
+  std::string s = arg_or(key);
+  char *end = nullptr;
+  double v = s.empty() ? 0 : strtod(s.c_str(), &end);
+  if (s.empty() || *end != '\0')
+    return "null";
+  *out = v;
+  return s;
+}
+
+static void json_map(std::ostream &f, const char *name, const std::map<std::string, uint64_t> &m, bool last)
+{
+  f << "  " << json_str(name) << ": {";
+  const char *sep = "\n";
+  for (const auto &kv : m)
+  {
+    f << sep << "    " << json_str(kv.first) << ": " << kv.second;
+    sep = ",\n";
+  }
+  f << (m.empty() ? "}" : "\n  }") << (last ? "\n" : ",\n");
+}
+
+void perf_write_json()
+{
+  std::string path = arg_or("JSON");
+  if (path.empty())
+    return;
+  if (counters.empty() || get("cycles") == 0)
+  {
+    fprintf(stderr, "[perf] counters were not reported or the window never opened, %s not written\n", path.c_str());
+    return;
+  }
+
+  uint64_t cycles = get("cycles");
+  uint64_t instrs = get("instrs");
+  double cpu_mhz = 0, dev_mhz = 0;
+  std::string cpu_mhz_s = json_num_arg("CPU_MHZ", &cpu_mhz);
+  std::string dev_mhz_s = json_num_arg("DEV_MHZ", &dev_mhz);
+  std::string dirty = arg_or("DIRTY");
+  double sim_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - perf_t0).count();
+
+  std::ofstream f(path);
+  if (!f)
+  {
+    fprintf(stderr, "[perf] cannot open %s\n", path.c_str());
+    return;
+  }
+  f << "{\n";
+  f << "  \"schema\": " << PERF_SCHEMA << ",\n";
+  f << "  \"meta\": {\n";
+  f << "    \"commit\": " << (perf_args.count("COMMIT") ? json_str(arg_or("COMMIT")) : "null") << ",\n";
+  f << "    \"dirty\": " << (dirty.empty() ? "null" : (dirty == "0" || dirty == "false") ? "false" : "true") << ",\n";
+  f << "    \"bench\": " << (perf_args.count("BENCH") ? json_str(arg_or("BENCH")) : "null") << ",\n";
+  f << "    \"args\": " << (perf_args.count("ARGS") ? json_str(arg_or("ARGS")) : "null") << ",\n";
+  f << "    \"cpu_mhz\": " << cpu_mhz_s << ",\n";
+  f << "    \"dev_mhz\": " << dev_mhz_s << ",\n";
+  f << "    \"soc_delay_r\": " << (has_soc_delay ? json_num(soc_delay_q16 / 65536.0, 4) : "null") << ",\n";
+  f << "    \"result\": " << (perf_result ? json_str(perf_result) : "null") << ",\n";
+  f << "    \"sim_seconds\": " << json_num(sim_seconds, 3) << "\n";
+  f << "  },\n";
+  f << "  \"stable\": {\n";
+  f << "    \"cycles\": " << cycles << ",\n";
+  f << "    \"instrs\": " << instrs << ",\n";
+  f << "    \"ipc\": " << json_num(ratio(instrs, cycles), 6) << ",\n";
+  f << "    \"time_us\": " << (cpu_mhz > 0 ? json_num(cycles / cpu_mhz, 3) : "null") << "\n";
+  f << "  },\n";
+  json_map(f, "counters", counters, false);
+  json_map(f, "params", params, true);
+  f << "}\n";
+  f.close();
+  printf("[perf] wrote %s\n", path.c_str());
 }

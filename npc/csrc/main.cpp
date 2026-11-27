@@ -34,6 +34,10 @@ void parse_args(int argc, char **argv)
         {
             build_dir = after_prefix(arg, "BUILD=");
         }
+        else
+        {
+            perf_parse_arg(arg);
+        }
     }
 }
 void sim_init()

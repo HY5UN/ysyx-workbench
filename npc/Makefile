@@ -9,6 +9,7 @@ YSYXSOC_DIR = $(abspath ../ysyxSoC)
 YOSYS_STA_DIR ?= $(abspath ./tools/yosys-sta)
 CLK_FREQ_MHZ ?= 800
 CLK_PORT_NAME ?= clock
+SYN_FLATTEN ?= 1
 SDC_FILE ?= $(YOSYS_STA_DIR)/scripts/default.sdc
 
 # ysyxSoC 访存延迟系数 r = CPU 频率 / 设备频率, 0 表示不加延迟
@@ -159,7 +160,7 @@ sim: $(NPC_BIN)
 sim-ysyxsoc: $(SOC_BIN)
 	$(call git_commit, "sim RTL - ysyxSoC")
 	@echo "--- Running Simulation (ysyxSoC, r = $(SOC_DELAY_R)) ---"
-	$(SOC_BIN) IMG=$(IMG) BUILD=$(BUILD_DIR) +soc_delay_q16=$(SOC_DELAY_R_Q16)
+	$(SOC_BIN) IMG=$(IMG) BUILD=$(BUILD_DIR) +soc_delay_q16=$(SOC_DELAY_R_Q16) $(PERF_SIM_ARGS)
 
 
 # Yosys 综合
@@ -171,6 +172,7 @@ syn: $(SYN_SV)
 		RTL_FILES="$(abspath $(SYN_SV))" \
 		CLK_FREQ_MHZ=$(CLK_FREQ_MHZ) \
 		CLK_PORT_NAME=$(CLK_PORT_NAME) \
+		SYN_FLATTEN=$(SYN_FLATTEN) \
 		SDC_FILE=$(abspath $(SDC_FILE)); then \
 		echo "=> Synthesis Success."; \
 	else \
@@ -185,6 +187,7 @@ sta:
 		RTL_FILES="$(abspath $(SYN_SV))" \
 		CLK_FREQ_MHZ=$(CLK_FREQ_MHZ) \
 		CLK_PORT_NAME=$(CLK_PORT_NAME) \
+		SYN_FLATTEN=$(SYN_FLATTEN) \
 		SDC_FILE=$(abspath $(SDC_FILE))
 
 clean:
@@ -212,4 +215,48 @@ mi-soc:
 .PHONY: rt rt-soc mi mi-soc
 
 
+# ==============================================================================
+# 性能评估 (接口见 resource/doc/perf-interface.md)
+#   make perf [BENCH=microbench] [ARGS=test] [PERF_CPU_MHZ=500] [SYN_FLATTEN=1]
+# 在 ysyxSoC 上运行程序, 再以 PERF_CPU_MHZ 为约束综合并做 STA (RTL 未变时复用结果),
+# 由 scripts/ppa.py 把 PPA 合并进同一个 JSON; 成功时写出 build/perf/<BENCH>-<ARGS>.json,
+# 失败时返回非 0, 已写出的数据 (若有) 改名为 <BENCH>-<ARGS>.failed.json
+# ==============================================================================
+BENCH        ?= microbench
+ARGS         ?= test
+PERF_CPU_MHZ ?= 500
+PERF_DEV_MHZ  = 100
+PERF_DIR      = $(abspath $(BUILD_DIR)/perf)
+PERF_OUT      = $(PERF_DIR)/$(BENCH)-$(ARGS)$(if $(filter 0,$(SYN_FLATTEN)),-hier).json
+PERF_TMP      = $(PERF_OUT).tmp
+PPA_RESULT_DIR = $(YOSYS_STA_DIR)/result/$(CORENAME)-$(PERF_CPU_MHZ)MHz$(if $(filter 0,$(SYN_FLATTEN)),-hier)
+BENCH_DIR     = $(firstword $(wildcard $(abspath ../am-kernels/benchmarks/$(BENCH) ../am-kernels/kernels/$(BENCH))))
+
+# 由 make perf 以命令行变量逐级传到 sim-ysyxsoc, 平时为空
+ifneq ($(PERF_JSON),)
+PERF_SIM_ARGS = PERF_JSON=$(PERF_JSON) PERF_BENCH=$(PERF_BENCH) PERF_ARGS=$(PERF_ARGS) \
+                PERF_CPU_MHZ=$(PERF_CPU_MHZ) PERF_DEV_MHZ=$(PERF_DEV_MHZ) \
+                PERF_COMMIT=$(PERF_COMMIT) PERF_DIRTY=$(PERF_DIRTY)
+endif
+
 perf:
+	@test -n "$(BENCH_DIR)" || { echo "make perf: benchmark '$(BENCH)' not found"; exit 1; }
+	@mkdir -p $(PERF_DIR)
+	@: > $(PERF_TMP)
+	-$(MAKE) -C $(BENCH_DIR) run ARCH=riscv32e-ysyxsoc mainargs=$(ARGS) \
+		SOC_DELAY_R=$$(awk 'BEGIN { print $(PERF_CPU_MHZ) / $(PERF_DEV_MHZ) }') \
+		PERF_JSON=$(PERF_TMP) PERF_BENCH=$(BENCH) PERF_ARGS=$(ARGS) \
+		PERF_CPU_MHZ=$(PERF_CPU_MHZ) PERF_DEV_MHZ=$(PERF_DEV_MHZ) \
+		PERF_COMMIT=$$(git -C .. rev-parse --short HEAD) \
+		PERF_DIRTY=$$(test -z "$$(git -C .. status --porcelain --untracked-files=no)" && echo false || echo true)
+	@test -s $(PERF_TMP) || { mv -f $(PERF_TMP) $(PERF_OUT:.json=.failed.json); \
+		echo "make perf: no JSON written (timeout or window never opened)"; exit 1; }
+	@python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["meta"]["result"] != "good_trap")' $(PERF_TMP) \
+		|| { mv -f $(PERF_TMP) $(PERF_OUT:.json=.failed.json); echo "make perf: program did not hit good trap"; exit 1; }
+	@$(MAKE) syn CLK_FREQ_MHZ=$(PERF_CPU_MHZ) SYN_FLATTEN=$(SYN_FLATTEN) && \
+		$(MAKE) sta CLK_FREQ_MHZ=$(PERF_CPU_MHZ) SYN_FLATTEN=$(SYN_FLATTEN) \
+		|| { mv -f $(PERF_TMP) $(PERF_OUT:.json=.failed.json); echo "make perf: synthesis or STA failed"; exit 1; }
+	@python3 scripts/ppa.py $(PPA_RESULT_DIR) --merge $(PERF_TMP) \
+		|| { mv -f $(PERF_TMP) $(PERF_OUT:.json=.failed.json); echo "make perf: PPA extraction failed"; exit 1; }
+	@mv -f $(PERF_TMP) $(PERF_OUT)
+	@echo "make perf: $(PERF_OUT)"

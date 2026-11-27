@@ -98,6 +98,7 @@ void CPU::reset(int n)
     top->reset = 0;
     top->clock = 0;
     top->eval();
+    last_commit_cycle = cycle_count; // 卡死检测从复位结束开始计
 
 #ifdef ENABLE_FTRACE
     if (ftrace_enabled)
@@ -155,6 +156,7 @@ bool CPU::execute_once()
             printf(">>> [TIMEOUT] 仿真已运行 %ld 分钟，达到最大允许时长！\n", elapsed_mins);
             printf(">>> 强制停机！(最近提交 PC = 0x%08x)\n", pc);
             printf("======================================================\n");
+            fst_close();
             exit(1); 
         }
 
@@ -171,6 +173,25 @@ bool CPU::execute_once()
     cycle_count++;
     contextp->timeInc(1);
 
+    // 卡死检测: 连续 MAX_CYCLES_WITHOUT_COMMIT 个周期没有指令提交
+    if (dpic_inst_finish_flag)
+    {
+        last_commit_cycle = cycle_count;
+    }
+    else if (cycle_count - last_commit_cycle >= MAX_CYCLES_WITHOUT_COMMIT)
+    {
+        printf("\n======================================================\n");
+        printf(">>> [HANG] 已连续 %lld 个周期没有指令提交！\n", cycle_count - last_commit_cycle);
+        if (inst_count == 0)
+            printf(">>> 复位后还没有任何指令提交\n");
+        else
+            printf(">>> 最近提交: PC = 0x%08x  Tag = 0x%02x  inst = 0x%08x  周期 = %lld\n",
+                   pc, pc_tag, inst, last_commit_cycle);
+        printf("======================================================\n");
+        fst_close();
+        return false;
+    }
+
     if (dpic_ebreak_triggered)
     {
 
@@ -178,6 +199,7 @@ bool CPU::execute_once()
         difftest->in_mismatch = false;
 #endif
         fst_close();
+        perf_set_result(dut_CPU_state.gpr[10] == 0);
         if (dut_CPU_state.gpr[10] == 0)
         {
             printf(">>> HIT GOOD TRAP!\n");

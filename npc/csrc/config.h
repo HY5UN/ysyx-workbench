@@ -35,3 +35,5 @@
 // #define RUN_BRANCHSIM
 
 #define MAX_SIM_TIME_MINUTES 60
+// 连续这么多周期没有指令提交即判定卡死, 停止仿真并报错
+#define MAX_CYCLES_WITHOUT_COMMIT 100000

@@ -34,6 +34,7 @@ static int cmd_c(char *args)
 {
   cpu->execute(-1);
   print_performance_counters();
+  perf_write_json();
   return 0;
 }
 
