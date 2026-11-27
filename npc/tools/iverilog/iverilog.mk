@@ -4,7 +4,7 @@
 
 # 基础路径配置（相对于主 Makefile 所在根目录）
 IVERILOG_SIM_DIR = $(BUILD_DIR)/iverilog_sim
-IVERILOG_TOP     = $(abspath ./resource/iverilog/sim_top.v)
+IVERILOG_TOP     = $(abspath ./tools/iverilog/sim_top.v)
 
 # 脚本与中间生成物路径
 WRAPPER_SCRIPT   = $(abspath ./tools/gen_wrapper.py)
@@ -16,9 +16,9 @@ IVERILOG_NET_OUT = $(IVERILOG_SIM_DIR)/sim_netlist.out
 IVERILOG_HEX     = $(IVERILOG_SIM_DIR)/image.hex
 
 # 1. 提取默认路径，用于后续判断
-DEFAULT_NETLIST  = $(abspath ./yosys-sta/result/$(CORENAME)-$(CLK_FREQ_MHZ)MHz/$(CORENAME).netlist.v)
+DEFAULT_NETLIST  = $(YOSYS_STA_DIR)/result/$(CORENAME)-$(CLK_FREQ_MHZ)MHz/$(CORENAME).netlist.v
 NETLIST         ?= $(DEFAULT_NETLIST)
-CELLS           ?= $(abspath ./yosys-sta/pdk/nangate45/sim/cells.v)
+CELLS           ?= $(YOSYS_STA_DIR)/pdk/nangate45/sim/cells.v
 
 # 2. 判断是否为本地默认网表。
 # 如果是，则使用转接层；如果是外部传入的（CI测试），则直接使用传入的网表

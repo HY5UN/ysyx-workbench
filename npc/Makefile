@@ -6,7 +6,7 @@ CORENAME = ysyx_26010036
 BUILD_DIR = ./build
 YSYXSOC_DIR = $(abspath ../ysyxSoC)
 
-YOSYS_STA_DIR ?= $(abspath ./yosys-sta)
+YOSYS_STA_DIR ?= $(abspath ./tools/yosys-sta)
 CLK_FREQ_MHZ ?= 800
 CLK_PORT_NAME ?= clock
 SDC_FILE ?= $(YOSYS_STA_DIR)/scripts/default.sdc
@@ -188,7 +188,7 @@ clean:
 .PHONY: sim sim-ysyxsoc syn sta rt rt-soc perf mi mi-soc clean
 
 
--include ./resource/iverilog/iverilog.mk
+-include ./tools/iverilog/iverilog.mk
 
 #快捷命令
 rt:

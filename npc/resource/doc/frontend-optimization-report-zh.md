@@ -82,7 +82,7 @@ NPC 从单周期 minirv 起步，C 阶段升级为 RV32E + CSR（实现 `mcycle`
 1. **RTL 性能计数器**：IF 命中/缺失、命中与缺失平均延迟、总线请求/响应计数、IFU/LSU/RAW 停顿、流水线冲刷、分支正确数。经 Verilator 以顶层信号每周期采样（`top->rootp->`），不经过 DPI-C，避免观测行为本身扭曲仿真性能（详见 `verilator-top-signal-sampling.md`）。
 2. **`csrc/utils/cachesim.cpp`**：回放压缩 PC trace，只维护元数据（valid/tag/age），统计缺失次数与 TMT；支持 DSE 批量扫描与排行榜输出。
 3. **`csrc/utils/branchsim.cpp`**：回放分支 trace（pc、是否后向、是否跳转），扫描表项数 × 相联度 × 替换策略（LRU/FIFO）× 预测算法（Always-Taken/Always-Not-Taken/BTFN/1-bit/2-bit/混合）。
-4. **`npc/yosys-sta`**：Nangate45 综合与静态时序分析，输出频率、面积与关键路径。
+4. **`npc/tools/yosys-sta`**：Nangate45 综合与静态时序分析，输出频率、面积与关键路径。
 5. **`test/src/top/ICacheFormalSpec.scala`**：对 icache 命中判定与读数据路径做有界模型检验（BoundedCheck）。
 6. **NEMU（RV32IM+CSR）**：作为 DiffTest REF，通过 `difftest_memcpy` / `difftest_regcpy` / `difftest_exec` 逐步比对。
 

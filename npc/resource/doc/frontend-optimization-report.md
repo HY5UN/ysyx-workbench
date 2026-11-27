@@ -85,7 +85,7 @@ A quantitative-first, engineering-verified hybrid design with three tiers:
 1. **RTL performance counters:** IF hit/miss, average hit and miss latencies, bus request/response counts, RAW stalls, pipeline flushes, and correct-branch counts. Sampled every cycle via Verilator top-level signals (`top->rootp->`) rather than DPI-C, so that the act of observation does not itself distort simulation performance (see `verilator-top-signal-sampling.md`).
 2. **`csrc/utils/cachesim.cpp`:** replays a compressed PC trace, maintains metadata only (valid/tag/age), and reports miss counts and TMT; supports batch DSE sweeps with ranked output.
 3. **`csrc/utils/branchsim.cpp`:** replays a branch trace (PC, backward/forward, taken/not-taken) and sweeps entries × associativity × replacement policy (LRU/FIFO) × prediction algorithm (Always-Taken / Always-Not-Taken / BTFN / 1-bit / 2-bit / hybrid).
-4. **`npc/yosys-sta`:** Nangate45 synthesis and static timing analysis, producing frequency, area, and critical-path reports.
+4. **`npc/tools/yosys-sta`:** Nangate45 synthesis and static timing analysis, producing frequency, area, and critical-path reports.
 5. **`test/src/top/ICacheFormalSpec.scala`:** bounded model checking (BoundedCheck) of the icache hit-detection and read-data paths.
 6. **NEMU (RV32IM+CSR):** the DiffTest reference model, stepped in lockstep with the DUT via `difftest_memcpy` / `difftest_regcpy` / `difftest_exec`.
 
