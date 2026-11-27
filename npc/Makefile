@@ -39,7 +39,8 @@ SYN_SV = $(BUILD_DIR)/$(CORENAME).sv
 
 # 各自专属的 Verilator 编译产物
 NPC_BIN = $(NPC_SIM_DIR)/$(TOPNAME)
-SOC_BIN = $(SOC_SIM_DIR)/$(TOPNAME)
+SOC_PERF_TAG = $(if $(PERF_JSON),_perf)
+SOC_BIN = $(SOC_SIM_DIR)/$(TOPNAME)$(SOC_PERF_TAG)
 
 # Verilator 基础通用参数
 VERILATOR_BASE_FLAGS = --cc --exe --build \
@@ -134,16 +135,16 @@ SOC_VSRCS = $(SOC_SV) \
 
 $(SOC_BIN): $(SOC_VSRCS) $(CSRCS) $(CHDRS) $(SRC_AUTO_BIND) $(SOC_EXTRA_LIBS)
 	@echo "--- Building ysyxSoC with Verilator ---"
-	@mkdir -p $(SOC_SIM_DIR)/obj_dir
+	@mkdir -p $(SOC_SIM_DIR)/obj_dir$(SOC_PERF_TAG)
 	verilator $(VERILATOR_BASE_FLAGS) \
-		--Mdir $(SOC_SIM_DIR)/obj_dir \
+		--Mdir $(SOC_SIM_DIR)/obj_dir$(SOC_PERF_TAG) \
 		-o $(abspath $@) \
 		--top-module $(TOPNAME) \
 		-I$(abspath $(BUILD_DIR)/verification) \
 		-I$(YSYXSOC_DIR)/perip/uart16550/rtl \
 		-I$(YSYXSOC_DIR)/perip/spi/rtl \
 		$(SOC_VSRCS) $(CSRCS) $(SOC_EXTRA_CSRCS) $(SOC_EXTRA_LIBS) \
-		-CFLAGS "$(CXXFLAGS) -I$(abspath ./csrc) -DUSE_YSYXSOC=1 $(SOC_EXTRA_VFLAGS)" \
+		-CFLAGS "$(CXXFLAGS) -I$(abspath ./csrc) -DUSE_YSYXSOC=1 $(if $(PERF_JSON),-DPERF_BUILD) $(SOC_EXTRA_VFLAGS)" \
 		-LDFLAGS "$(LDFLAGS)"
 
 # ==============================================================================

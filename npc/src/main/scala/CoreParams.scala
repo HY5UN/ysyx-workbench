@@ -11,7 +11,7 @@ import chisel3.util.isPow2
   * (见 npc/resource/doc/perf-interface.md).
   */
 case class ICacheParams(
-  bytes:      Int = 32,
+  bytes:      Int = 64,
   blockBytes: Int = 16,
   ways:       Int = 1) {
   require(blockBytes >= 4 && isPow2(blockBytes), "blockBytes must be a power of 2 and at least 4")

@@ -1,5 +1,7 @@
 #pragma once
 
+// make perf 编译 ysyxSoC 仿真器时 Makefile 传入 -DPERF_BUILD, 见文件末尾
+
 #define ENABLE_DIFFTEST
 #define STEPS_AFTER_MISMATCH 10
 
@@ -37,3 +39,17 @@
 #define MAX_SIM_TIME_MINUTES 60
 // 连续这么多周期没有指令提交即判定卡死, 停止仿真并报错
 #define MAX_CYCLES_WITHOUT_COMMIT 100000
+
+#ifdef PERF_BUILD
+#undef ENABLE_DIFFTEST
+#undef ENABLE_ITRACE
+#undef ENABLE_MTRACE
+#undef ENABLE_FTRACE
+#undef ENABLE_FST
+#undef ENABLE_SDB
+#undef RECORD_PCTRACE
+#undef RECORD_BRTRACE
+#undef USE_NVBOARD
+#undef RUN_CACHESIM
+#undef RUN_BRANCHSIM
+#endif
