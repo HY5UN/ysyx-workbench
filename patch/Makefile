@@ -13,14 +13,17 @@
 #   以上目标均可加 -<仓库> 后缀只处理单个仓库, 如 make -C patch export-ysyxSoC
 #
 # 新增仓库: 加入 REPOS, 并定义 <仓库>_URL / <仓库>_BRANCH / <仓库>_BASE (上游 commit),
-# 可选 <仓库>_POST (apply 后执行的命令)
+# 可选 <仓库>_DIR (相对主仓库根目录的路径, 默认为仓库名) 和 <仓库>_POST (apply 后执行的命令)
 # ==============================================================================
 
 ROOT      := $(abspath ..)
 WORK      ?= $(ROOT)
 PATCH_DIR := $(abspath .)
 
-REPOS := ysyxSoC rt-thread-am
+REPOS := ysyxSoC rt-thread-am yosys-sta
+
+# 仓库所在目录 (相对主仓库根目录)
+repo_dir = $(or $($(1)_DIR),$(1))
 
 ysyxSoC_URL    ?= https://github.com/OSCPU/ysyxSoC.git
 ysyxSoC_BRANCH ?= ysyx6
@@ -30,6 +33,12 @@ ysyxSoC_POST   ?= $(MAKE) -C $(WORK)/ysyxSoC dev-init
 rt-thread-am_URL    ?= https://github.com/NJU-ProjectN/rt-thread-am.git
 rt-thread-am_BRANCH ?= master
 rt-thread-am_BASE   ?= 72ba231bb79db53f1c07920f2642ef20679faeff
+
+# bin/ (iEDA) 与 pdk/ 不在仓库中, 需另行准备, 见 yosys-sta/README.md 末尾
+yosys-sta_URL    ?= https://github.com/OSCPU/yosys-sta.git
+yosys-sta_BRANCH ?= master
+yosys-sta_BASE   ?= 72495ad5619a9d5053c3a2748db1b295d5df3fb4
+yosys-sta_DIR    ?= npc/tools/yosys-sta
 
 .DEFAULT_GOAL := check
 
@@ -42,7 +51,7 @@ apply: $(addprefix apply-,$(REPOS))
 
 # 补丁是否过期用 patch-id 比较 (只看 diff 内容, 不受 git 版本和元数据影响)
 check-%:
-	@cd $(WORK)/$* 2>/dev/null && [ -e .git ] || { echo "[$*] 仓库不存在, 运行 make -C patch apply-$*"; exit 1; }; \
+	@cd $(WORK)/$(call repo_dir,$*) 2>/dev/null && [ -e .git ] || { echo "[$*] 仓库不存在, 运行 make -C patch apply-$*"; exit 1; }; \
 	ok=1; \
 	if [ -n "$$(git status --porcelain)" ]; then \
 		echo "[$*] 有未提交的修改, 不会进入补丁:"; git status --short | sed 's/^/        /'; ok=0; \
@@ -50,24 +59,24 @@ check-%:
 	cur=$$(git format-patch --stdout $($*_BASE)..HEAD | git patch-id --stable | cut -d' ' -f1); \
 	saved=$$(cat $(PATCH_DIR)/$*/*.patch 2>/dev/null | git patch-id --stable | cut -d' ' -f1); \
 	if [ "$$cur" != "$$saved" ]; then echo "[$*] 补丁与本地 commit 不一致, 运行 make -C patch export-$*"; ok=0; fi; \
-	link=$$(git -C $(ROOT) ls-files -s $* | awk '{print $$2}'); \
+	link=$$(git -C $(ROOT) ls-files -s $(call repo_dir,$*) | awk '{print $$2}'); \
 	if [ "$$link" != "$$(git rev-parse HEAD)" ]; then echo "[$*] 主仓库 gitlink 未指向当前 HEAD, 运行 make -C patch export-$*"; ok=0; fi; \
 	if [ $$ok = 1 ]; then echo "[$*] OK, $$(git rev-list --count $($*_BASE)..HEAD) 个本地 commit"; else exit 1; fi
 
 export-%:
-	@cd $(WORK)/$* && \
+	@cd $(WORK)/$(call repo_dir,$*) && \
 	if [ -n "$$(git status --porcelain)" ]; then \
 		echo "[$*] 有未提交的修改, 请先在 $* 中 commit:"; git status --short | sed 's/^/        /'; exit 1; \
 	fi; \
 	mkdir -p $(PATCH_DIR)/$* && rm -f $(PATCH_DIR)/$*/*.patch && \
 	git format-patch -q --no-numbered -o $(PATCH_DIR)/$* $($*_BASE)..HEAD && \
 	git -C $(ROOT) add -A $(PATCH_DIR)/$* && \
-	git -C $(ROOT) add $(WORK)/$* && \
+	git -C $(ROOT) add $(WORK)/$(call repo_dir,$*) && \
 	echo "[$*] 已导出 $$(ls $(PATCH_DIR)/$*/*.patch 2>/dev/null | wc -l) 个补丁, 补丁和 gitlink 已暂存, 请在主仓库 commit"
 
 # 以补丁作者作为提交者并沿用作者时间, 使还原出的 commit 哈希与原 commit 一致
 apply-%:
-	@dst=$(WORK)/$*; \
+	@dst=$(WORK)/$(call repo_dir,$*); \
 	if [ -e $$dst/.git ]; then echo "[$*] 已存在, 跳过 (如需重建请先删除 $$dst)"; exit 0; fi; \
 	if [ -d $$dst ] && [ -n "$$(ls -A $$dst)" ]; then echo "[$*] $$dst 非空且不是 git 仓库, 请先处理"; exit 1; fi; \
 	set -e; \
@@ -81,7 +90,7 @@ apply-%:
 		GIT_COMMITTER_EMAIL="$$(echo "$$info" | sed -n 's/^Email: //p')" \
 		git am -q --whitespace=nowarn --committer-date-is-author-date $$p; \
 	done; \
-	link=$$(git -C $(ROOT) ls-files -s $* | awk '{print $$2}'); \
+	link=$$(git -C $(ROOT) ls-files -s $(call repo_dir,$*) | awk '{print $$2}'); \
 	if [ "$$link" = "$$(git rev-parse HEAD)" ]; then echo "[$*] 已还原, HEAD 与主仓库 gitlink 一致"; \
 	else echo "[$*] 已还原, 但 HEAD ($$(git rev-parse --short HEAD)) 与主仓库 gitlink ($$(echo $$link | cut -c1-8)) 不同, 内容以补丁为准"; fi; \
 	$(if $($*_POST),$($*_POST))

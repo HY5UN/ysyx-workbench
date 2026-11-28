@@ -143,6 +143,25 @@ def parse_conditions(result_dir, sta_root):
     return design, {"syn_mhz": syn_mhz, "pdk": pdk, "power_toggle": float(toggle)}
 
 
+def parse_versions(result_dir):
+    """生成本次报告的工具版本; 工具版本不同时 PPA 数据不可比较. 找不到时为 None"""
+    def grep(name, pattern):
+        try:
+            with open(os.path.join(result_dir, name), errors="replace") as f:
+                for line in f:
+                    m = re.search(pattern, line)
+                    if m:
+                        return m.group(1)
+        except OSError:
+            pass
+        print(f"ppa.py: warning: cannot find version in {name}", file=sys.stderr)
+        return None
+    return {
+        "yosys_version": grep("yosys.log", r"^\s*Yosys (\S+)"),
+        "ieda_version": grep("ieda_version.txt", r"Git version: (\S+)"),  # yosys-sta 的 sta 规则写出
+    }
+
+
 def extract(result_dir):
     result_dir = os.path.abspath(result_dir)
     sta_root = os.path.dirname(os.path.dirname(result_dir))  # .../yosys-sta/result/<dir>
@@ -150,6 +169,7 @@ def extract(result_dir):
 
     hier, stable, counters = parse_stat(read(os.path.join(result_dir, "synth_stat.txt")), design)
     meta["syn_flatten"] = not hier
+    meta.update(parse_versions(result_dir))
     for parse, name in ((parse_timing, f"{design}.rpt"), (parse_power, f"{design}.pwr")):
         s, c = parse(read(os.path.join(result_dir, name)))
         stable.update(s)

@@ -1,0 +1,40 @@
+From 9010407dec48e880c26ce2ac3304c0d52cb01025 Mon Sep 17 00:00:00 2001
+From: Sun Haoyi <2991339684@qq.com>
+Date: Fri, 27 Nov 2026 23:25:28 +0800
+Subject: [PATCH] =?UTF-8?q?sta:=20=E4=BE=9D=E8=B5=96=20iEDA=20=E4=BA=8C?=
+ =?UTF-8?q?=E8=BF=9B=E5=88=B6,=20=E5=B9=B6=E6=8A=8A=20iEDA=20=E7=89=88?=
+ =?UTF-8?q?=E6=9C=AC=E8=AE=B0=E5=BD=95=E5=88=B0=E7=BB=93=E6=9E=9C=E7=9B=AE?=
+ =?UTF-8?q?=E5=BD=95?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+更换 bin/iEDA 后 STA 会自动重跑; ieda_version.txt 供
+npc/scripts/ppa.py 写入性能数据的 meta.
+---
+ Makefile | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/Makefile b/Makefile
+index 0871ab4..3b3a11e 100644
+--- a/Makefile
++++ b/Makefile
+@@ -27,9 +27,13 @@ $(NETLIST_SYN_V): $(RTL_FILES) $(SCRIPT_DIR)/yosys.tcl
+ 	mkdir -p $(@D)
+ 	echo tcl $(SCRIPT_DIR)/yosys.tcl $(DESIGN) $(PDK) \"$(RTL_FILES)\" $@ | yosys -g -l $(@D)/yosys.log -s -
+ 
++IEDA = bin/iEDA
++
+ sta: $(TIMING_RPT)
+-$(TIMING_RPT): $(SCRIPT_DIR)/sta.tcl $(SDC_FILE) $(NETLIST_SYN_V)
+-	set -o pipefail && ./bin/iEDA -script $^ $(DESIGN) $(PDK) 2>&1 | tee $(RESULT_DIR)/sta.log
++# 依赖 iEDA 本身: 更换 iEDA 后重新分析; 版本号记录在结果目录中
++$(TIMING_RPT): $(SCRIPT_DIR)/sta.tcl $(SDC_FILE) $(NETLIST_SYN_V) $(IEDA)
++	echo exit | ./$(IEDA) -v > $(RESULT_DIR)/ieda_version.txt
++	set -o pipefail && ./$(IEDA) -script $(filter-out $(IEDA),$^) $(DESIGN) $(PDK) 2>&1 | tee $(RESULT_DIR)/sta.log
+ 
+ clean:
+ 	-rm -rf result/
+-- 
+2.43.0
+

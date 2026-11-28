@@ -1,0 +1,39 @@
+From 5f26006ebd0b1750708dfb5a397d72a49eff3226 Mon Sep 17 00:00:00 2001
+From: Sun Haoyi <2991339684@qq.com>
+Date: Fri, 27 Nov 2026 23:24:28 +0800
+Subject: [PATCH] =?UTF-8?q?README:=20=E8=AE=B0=E5=BD=95=E6=9C=AC=E5=9C=B0?=
+ =?UTF-8?q?=E4=BF=AE=E6=94=B9=E4=B8=8E=20iEDA=20=E7=89=88=E6=9C=AC?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ README.md | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/README.md b/README.md
+index 678e4bf..a52f333 100644
+--- a/README.md
++++ b/README.md
+@@ -93,3 +93,18 @@ make sta
+ 1. sdc文件
+ 1. yosys生成的网表文件
+ 1. iEDA的版本号
++
++## 本地修改 (ysyx-workbench)
++
++本目录由主仓库以 "上游 72495ad + 补丁" 管理, 补丁见主仓库 `patch/yosys-sta/`.
++
++* PDK 使用 nangate45
++* `SYN_FLATTEN=0` 时保留层次综合, 结果目录加 `-hier` 后缀, 报告各模块面积
++* `bin/iEDA` 未使用 `make init` 下载的版本, 而是替换为更新的版本:
++  * 使用中: `Git version: v0.1.0-964-g65c39fd28aa0dc0cdd56325df07f6e440069061b`
++    (sha256 前缀 `095619a0902c1098`)
++  * `make init` 下载的原版本保留为 `bin/iEDA-old`: `Git version: 071226fa6d52375d3a365605751a3413ea51cd41`
++  * 来源: TODO (下载地址或编译方式)
++
++  `bin/` 与 `pdk/` 不进入版本控制. 更换 iEDA 后 PPA 结果可能变化,
++  `npc/scripts/ppa.py` 会把 yosys 与 iEDA 的版本写入性能数据的 `meta`.
+-- 
+2.43.0
+

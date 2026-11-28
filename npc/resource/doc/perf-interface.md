@@ -132,8 +132,12 @@ make perf BENCH=<name> ARGS=<mainargs> [PERF_CPU_MHZ=500] [SYN_FLATTEN=1]
 | `pdk` | 工艺库 | `ppa.py`，取自 `tools/yosys-sta/Makefile` |
 | `power_toggle` | 功耗分析假定的翻转率 | `ppa.py`，取自 `tools/yosys-sta/scripts/sta.tcl` |
 | `syn_flatten` | 是否展平后综合 | `ppa.py`，由报告格式自动识别 |
+| `yosys_version` | 综合所用 yosys 版本，如 `0.66+154` | `ppa.py`，取自结果目录的 `yosys.log` |
+| `ieda_version` | STA 所用 iEDA 版本（`iEDA -v` 的 Git version） | `ppa.py`，取自结果目录的 `ieda_version.txt`（由 yosys-sta 的 `sta` 规则写出）；找不到时为 `null` |
 
-**比较 PPA 数据前必须确认 `syn_mhz`、`pdk`、`power_toggle`、`syn_flatten` 一致。**
+**比较 PPA 数据前必须确认 `syn_mhz`、`pdk`、`power_toggle`、`syn_flatten`、`yosys_version`、`ieda_version` 一致。**
+
+yosys-sta 以 "上游 + 补丁" 管理（`patch/yosys-sta/`，`make -C patch apply-yosys-sta` 还原），其中 `bin/iEDA` 与 `pdk/` 不在版本控制中，当前使用的 iEDA 版本记录在 `npc/tools/yosys-sta/README.md` 末尾。更换 `bin/iEDA` 后 STA 会自动重跑。
 
 ### 2.3 `stable`
 

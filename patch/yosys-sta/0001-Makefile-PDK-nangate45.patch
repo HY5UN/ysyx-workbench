@@ -1,0 +1,30 @@
+From 0bac4174a5be408bcd606c1ef7b2b7aab1f7185f Mon Sep 17 00:00:00 2001
+From: Sun Haoyi <2991339684@qq.com>
+Date: Fri, 27 Nov 2026 23:24:18 +0800
+Subject: [PATCH] =?UTF-8?q?Makefile:=20PDK=20=E6=94=B9=E4=B8=BA=20nangate4?=
+ =?UTF-8?q?5?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ Makefile | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/Makefile b/Makefile
+index b5fbb03..13be9cb 100644
+--- a/Makefile
++++ b/Makefile
+@@ -7,7 +7,8 @@ SDC_FILE ?= $(PROJ_PATH)/scripts/default.sdc
+ RTL_FILES ?= $(shell find $(PROJ_PATH)/example -name "*.v")
+ export CLK_FREQ_MHZ ?= 500
+ export CLK_PORT_NAME ?= clk
+-PDK = icsprout55
++# PDK = icsprout55
++PDK = nangate45
+ 
+ RESULT_DIR = $(O)/$(DESIGN)-$(CLK_FREQ_MHZ)MHz
+ SCRIPT_DIR = $(PROJ_PATH)/scripts
+-- 
+2.43.0
+

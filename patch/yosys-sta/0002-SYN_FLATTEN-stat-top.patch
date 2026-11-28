@@ -1,0 +1,76 @@
+From beac1a30496071da4480e5444bb52bf2a076c9e9 Mon Sep 17 00:00:00 2001
+From: Sun Haoyi <2991339684@qq.com>
+Date: Fri, 27 Nov 2026 23:24:18 +0800
+Subject: [PATCH] =?UTF-8?q?=E5=A2=9E=E5=8A=A0=20SYN=5FFLATTEN=20=E6=8E=A7?=
+ =?UTF-8?q?=E5=88=B6=E6=98=AF=E5=90=A6=E5=B1=95=E5=B9=B3=E7=BB=BC=E5=90=88?=
+ =?UTF-8?q?,=20stat=20=E5=8A=A0=20-top?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+SYN_FLATTEN=1 (默认) 时与原流程相同; SYN_FLATTEN=0 时保留层次,
+结果目录加 -hier 后缀, synth_stat.txt 中报告各模块面积及
+design hierarchy 汇总.
+---
+ Makefile          |  4 +++-
+ scripts/yosys.tcl | 12 ++++++++++--
+ 2 files changed, 13 insertions(+), 3 deletions(-)
+
+diff --git a/Makefile b/Makefile
+index 13be9cb..0871ab4 100644
+--- a/Makefile
++++ b/Makefile
+@@ -7,10 +7,12 @@ SDC_FILE ?= $(PROJ_PATH)/scripts/default.sdc
+ RTL_FILES ?= $(shell find $(PROJ_PATH)/example -name "*.v")
+ export CLK_FREQ_MHZ ?= 500
+ export CLK_PORT_NAME ?= clk
++# 1: 展平后综合 (默认, 用于 PPA 评估); 0: 保留层次, 报告各模块面积, 结果放在 -hier 目录
++export SYN_FLATTEN ?= 1
+ # PDK = icsprout55
+ PDK = nangate45
+ 
+-RESULT_DIR = $(O)/$(DESIGN)-$(CLK_FREQ_MHZ)MHz
++RESULT_DIR = $(O)/$(DESIGN)-$(CLK_FREQ_MHZ)MHz$(if $(filter 0,$(SYN_FLATTEN)),-hier)
+ SCRIPT_DIR = $(PROJ_PATH)/scripts
+ NETLIST_SYN_V   = $(RESULT_DIR)/$(DESIGN).netlist.v
+ TIMING_RPT = $(RESULT_DIR)/$(DESIGN).rpt
+diff --git a/scripts/yosys.tcl b/scripts/yosys.tcl
+index 235cbef..2f9a8f2 100644
+--- a/scripts/yosys.tcl
++++ b/scripts/yosys.tcl
+@@ -30,6 +30,10 @@ if {[info exists env(CLK_FREQ_MHZ)]} {
+ } else {
+   puts "Warning: Environment CLK_FREQ_MHZ is not defined. Use $CLK_FREQ_MHZ MHz by default."
+ }
++set SYN_FLATTEN             1
++if {[info exists env(SYN_FLATTEN)]} {
++  set SYN_FLATTEN           $::env(SYN_FLATTEN)
++}
+ set CLK_PERIOD_NS           [expr 1000.0 / $CLK_FREQ_MHZ]
+ set CLK_PERIOD_PS           [expr 1000.0 * $CLK_PERIOD_NS]
+ 
+@@ -181,7 +185,11 @@ foreach file $VERILOG_FILES {
+ }
+ 
+ # generic synthesis (coarse)
+-synth -top $DESIGN -flatten -run :fine
++if {$SYN_FLATTEN} {
++  synth -top $DESIGN -flatten -run :fine
++} else {
++  synth -top $DESIGN -run :fine
++}
+ 
+ share -aggressive
+ onehot
+@@ -253,7 +261,7 @@ foreach l $LIB_FILES { read_liberty -lib $l }
+ 
+ # reports
+ tee -o $RESULT_DIR/synth_check.txt check -mapped
+-tee -o $RESULT_DIR/synth_stat.txt stat {*}$LIBS
++tee -o $RESULT_DIR/synth_stat.txt stat -top $DESIGN {*}$LIBS
+ 
+ # write synthesized design
+ write_verilog -noattr -noexpr -nohex -nodec -defparam $NETLIST_SYN_V
+-- 
+2.43.0
+

@@ -13,7 +13,7 @@ This repository is the ysyx (One Student One Chip) workbench: `npc` is a Chisel/
 - `abstract-machine/` - AM runtime (`am/`, `klib/`) and per-ARCH build scripts in `scripts/`.
 - `am-kernels/` - benchmarks and kernels such as `benchmarks/microbench`, `coremark`, and `dhrystone`.
 - `nanos-lite/` and `navy-apps/` - teaching OS and its applications/libraries.
-- `rt-thread-am/`, `ysyxSoC/`, `nvboard/`, `fceux-am/` - ports, SoC peripherals, board files, and emulator assets. `ysyxSoC/` and `rt-thread-am/` are gitlinks; their local commits live in `patch/`.
+- `rt-thread-am/`, `ysyxSoC/`, `nvboard/`, `fceux-am/` - ports, SoC peripherals, board files, and emulator assets. `ysyxSoC/`, `rt-thread-am/`, and `npc/tools/yosys-sta/` are gitlinks; their local commits live in `patch/`.
 - Root `Makefile` implements tracer commits; do not modify it. `init.sh` clones upstream subprojects.
 
 ## Build, Test, and Development Commands
@@ -26,14 +26,7 @@ This repository is the ysyx (One Student One Chip) workbench: `npc` is a Chisel/
 - From `npc/`: `make sim IMG=image.bin` (Chisel to Verilator), `make sim-ysyxsoc IMG=image.bin [SOC_DELAY_R=r]` (memory delay, 0 = off), `make sim-iverilog IMG=image.bin`, `make sim-iverilog-netlist IMG=image.bin`, plus `syn` and `sta`. `make rt` and `make mi` run RT-Thread and microbench on NPC.
 - From `nemu/`: `make menuconfig`, `make`, then `make run IMG=image.bin`.
 
-## Coding Style & Naming Conventions
-
-Use two-space indentation in C/C++ and Scala. C uses snake_case; Scala uses PascalCase for classes and bundles, camelCase for signals and ports. Keep builds warning-clean (AM compiles with `-Wall -Werror`). Format Scala with `npc/.scalafmt.conf` and never commit generated binaries or `build/` outputs.
-
 ## Testing Guidelines
 
-Do not proactively run tests after implementing a feature; instead, briefly report the expected result in the reply and let the user decide when to verify. This also covers cheap checks such as `make -n` dry runs or syntax probes — leave all verification to the user.
+Do not proactively run tests after implementing a feature; instead, briefly report the expected result and let the user decide when to verify. This also covers cheap checks such as `make -n` dry runs or syntax probes — leave all verification to the user.
 
-## Commit & Pull Request Guidelines
-
-History uses short, terse subjects (`fix`, `submit`, `ci submit`). Keep hand-written commits small and descriptive, and never hand-author the auto-generated tracer commits (`> sim RTL - NPC ...`). For PRs, summarize the change, list affected ARCH/platform targets, and include verification commands; attach logs or screenshots for user-visible behavior.
