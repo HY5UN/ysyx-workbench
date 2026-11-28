@@ -198,7 +198,14 @@ void display_config()
   }
 }
 
-void sdb_mainloop(int argc, char **argv)
+// 退出码: 只有 good trap 为 0; bad trap / difftest 不一致 / 卡死 / 未执行到 ebreak 均为 1
+// (超时与访存越界等致命错误在发生处直接 exit(1))
+static int exit_code()
+{
+  return cpu->good_trap ? 0 : 1;
+}
+
+int sdb_mainloop(int argc, char **argv)
 {
 
   cpu = new CPU(argc, argv);
@@ -209,7 +216,7 @@ void sdb_mainloop(int argc, char **argv)
 
 #ifndef ENABLE_SDB
   cmd_c(NULL);
-  return;
+  return exit_code();
 #endif
 
   for (char *str; (str = rl_gets()) != NULL;)
@@ -239,7 +246,7 @@ void sdb_mainloop(int argc, char **argv)
       {
         if (cmd_table[i].handler(args) < 0)
         {
-          return;
+          return exit_code();
         }
         break;
       }
@@ -250,4 +257,5 @@ void sdb_mainloop(int argc, char **argv)
       printf("Unknown command '%s'\n", cmd);
     }
   }
+  return exit_code();
 }

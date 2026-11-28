@@ -199,8 +199,9 @@ bool CPU::execute_once()
         difftest->in_mismatch = false;
 #endif
         fst_close();
-        perf_set_result(dut_CPU_state.gpr[10] == 0);
-        if (dut_CPU_state.gpr[10] == 0)
+        good_trap = dut_CPU_state.gpr[10] == 0;
+        perf_set_result(good_trap);
+        if (good_trap)
         {
             printf(">>> HIT GOOD TRAP!\n");
         }

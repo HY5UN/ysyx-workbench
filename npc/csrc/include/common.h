@@ -21,7 +21,7 @@ extern std::string build_dir;
 typedef uint32_t word_t;
 typedef uint32_t vaddr_t;
 
-void sdb_mainloop(int argc, char **argv);
+int sdb_mainloop(int argc, char **argv); // 返回进程退出码
 
 // memory
 

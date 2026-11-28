@@ -94,7 +94,5 @@ int main(int argc, char **argv)
     return 0;
 #endif
     sim_init();
-    sdb_mainloop(argc, argv);
-
-    return 0;
+    return sdb_mainloop(argc, argv);
 }
