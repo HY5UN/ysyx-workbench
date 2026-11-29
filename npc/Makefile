@@ -233,6 +233,13 @@ PERF_TMP      = $(PERF_OUT).tmp
 PPA_RESULT_DIR = $(YOSYS_STA_DIR)/result/$(CORENAME)-$(PERF_CPU_MHZ)MHz$(if $(filter 0,$(SYN_FLATTEN)),-hier)
 BENCH_DIR     = $(firstword $(wildcard $(abspath ../am-kernels/benchmarks/$(BENCH) ../am-kernels/kernels/$(BENCH))))
 
+# 列出主仓库与各嵌入仓库 (gitlink) 中已跟踪文件的修改, 为空即 meta.dirty = false.
+# 嵌入仓库自己的子模块内的修改不算: ysyxSoC 的 make dev-init 会给 rocket-chip 打补丁而不提交
+PERF_STATUS_CMD = cd .. && git status --porcelain --untracked-files=no --ignore-submodules=dirty && \
+	git ls-files -s | awk '$$1 == 160000 { print $$4 }' | while read -r d; do \
+		if [ -e "$$d/.git" ]; then git -C "$$d" status --porcelain --untracked-files=no --ignore-submodules=dirty; fi; \
+	done
+
 # 由 make perf 以命令行变量逐级传到 sim-ysyxsoc, 平时为空
 ifneq ($(PERF_JSON),)
 PERF_SIM_ARGS = PERF_JSON=$(PERF_JSON) PERF_BENCH=$(PERF_BENCH) PERF_ARGS=$(PERF_ARGS) \
@@ -249,7 +256,7 @@ perf:
 		PERF_JSON=$(PERF_TMP) PERF_BENCH=$(BENCH) PERF_ARGS=$(ARGS) \
 		PERF_CPU_MHZ=$(PERF_CPU_MHZ) PERF_DEV_MHZ=$(PERF_DEV_MHZ) \
 		PERF_COMMIT=$$(git -C .. rev-parse --short HEAD) \
-		PERF_DIRTY=$$(test -z "$$(git -C .. status --porcelain --untracked-files=no)" && echo false || echo true)
+		PERF_DIRTY=$$(test -z "$$($(PERF_STATUS_CMD))" && echo false || echo true)
 	@test -s $(PERF_TMP) || { mv -f $(PERF_TMP) $(PERF_OUT:.json=.failed.json); \
 		echo "make perf: no JSON written (timeout or window never opened)"; exit 1; }
 	@python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["meta"]["result"] != "good_trap")' $(PERF_TMP) \

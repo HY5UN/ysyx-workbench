@@ -49,12 +49,14 @@ export: $(addprefix export-,$(REPOS))
 
 apply: $(addprefix apply-,$(REPOS))
 
-# 补丁是否过期用 patch-id 比较 (只看 diff 内容, 不受 git 版本和元数据影响)
+# 补丁是否过期用 patch-id 比较 (只看 diff 内容, 不受 git 版本和元数据影响).
+# 嵌入仓库自己的子模块内的未提交修改不算 (如 ysyxSoC 的 make dev-init 给 rocket-chip 打的补丁),
+# 子模块检出的 commit 变化仍会报告
 check-%:
 	@cd $(WORK)/$(call repo_dir,$*) 2>/dev/null && [ -e .git ] || { echo "[$*] 仓库不存在, 运行 make -C patch apply-$*"; exit 1; }; \
 	ok=1; \
-	if [ -n "$$(git status --porcelain)" ]; then \
-		echo "[$*] 有未提交的修改, 不会进入补丁:"; git status --short | sed 's/^/        /'; ok=0; \
+	if [ -n "$$(git status --porcelain --ignore-submodules=dirty)" ]; then \
+		echo "[$*] 有未提交的修改, 不会进入补丁:"; git status --short --ignore-submodules=dirty | sed 's/^/        /'; ok=0; \
 	fi; \
 	cur=$$(git format-patch --stdout $($*_BASE)..HEAD | git patch-id --stable | cut -d' ' -f1); \
 	saved=$$(cat $(PATCH_DIR)/$*/*.patch 2>/dev/null | git patch-id --stable | cut -d' ' -f1); \
@@ -65,8 +67,8 @@ check-%:
 
 export-%:
 	@cd $(WORK)/$(call repo_dir,$*) && \
-	if [ -n "$$(git status --porcelain)" ]; then \
-		echo "[$*] 有未提交的修改, 请先在 $* 中 commit:"; git status --short | sed 's/^/        /'; exit 1; \
+	if [ -n "$$(git status --porcelain --ignore-submodules=dirty)" ]; then \
+		echo "[$*] 有未提交的修改, 请先在 $* 中 commit:"; git status --short --ignore-submodules=dirty | sed 's/^/        /'; exit 1; \
 	fi; \
 	mkdir -p $(PATCH_DIR)/$* && rm -f $(PATCH_DIR)/$*/*.patch && \
 	git format-patch -q --no-numbered -o $(PATCH_DIR)/$* $($*_BASE)..HEAD && \

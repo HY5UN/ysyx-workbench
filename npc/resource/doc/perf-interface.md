@@ -122,7 +122,7 @@ make perf BENCH=<name> ARGS=<mainargs> [PERF_CPU_MHZ=500] [SYN_FLATTEN=1]
 | 字段 | 含义 | 来源 |
 |---|---|---|
 | `commit` | 主仓库 commit 哈希 | `make perf` |
-| `dirty` | 工作区是否有未提交修改（只看已跟踪文件） | `make perf` |
+| `dirty` | 主仓库或嵌入仓库（ysyxSoC、yosys-sta 等）的已跟踪文件是否有未提交修改。嵌入仓库自己的子模块不计，因为 ysyxSoC 的 `make dev-init` 会给 rocket-chip 打补丁而不提交 | `make perf` |
 | `bench` / `args` | 程序名与 mainargs | `make perf` |
 | `cpu_mhz` / `dev_mhz` | 假定的 CPU 频率与设备频率 | `make perf` |
 | `soc_delay_r` | 实际使用的访存延迟系数 | 仿真器 |

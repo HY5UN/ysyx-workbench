@@ -79,11 +79,19 @@ jobs:
       - name: Prepare ysyxSoC and yosys-sta
         run: |
           set -euo pipefail
-          # gitlink 指向的 commit 未变时复用, 否则按 patch/ 中的补丁重新还原
+          # <dir> <commit>: 仓库存在, HEAD 为该 commit, 且它的子模块 (ysyxSoC 的 rocket-chip) 都检出在
+          # 记录的 commit 上. 子模块内由 make dev-init 打的补丁 (未提交修改) 不影响判断
+          usable() {
+            [ -e "$1/.git" ] && [ "$(git -C "$1" rev-parse HEAD)" = "$2" ] || return 1
+            git -C "$1" ls-files -s | awk '$1 == 160000 { print $2, $4 }' | while read -r c p; do
+              [ -e "$1/$p/.git" ] && [ "$(git -C "$1/$p" rev-parse HEAD)" = "$c" ] || exit 1
+            done
+          }
+          # gitlink 指向的 commit 未变时复用, 否则按 patch/ 中的补丁重新还原 (ysyxSoC 还会执行 make dev-init)
           for spec in ysyxSoC:ysyxSoC yosys-sta:npc/tools/yosys-sta; do
             repo=${spec%%:*}; dir=${spec#*:}
             want=$(git ls-files -s "$dir" | awk '{print $2}')
-            if [ -e "$dir/.git" ] && [ "$(git -C "$dir" rev-parse HEAD)" = "$want" ]; then
+            if usable "$dir" "$want"; then
               echo "[$repo] 复用 $want"
               continue
             fi

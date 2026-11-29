@@ -91,7 +91,7 @@ sudo ./svc.sh install $USER && sudo ./svc.sh start   # 注册为 systemd 服务�
 
 1. 提交 `.github/workflows/perf.yml`、`npc/scripts/perf_report.py` 和 `.gitignore` 的改动，然后 push。也可以在 **Actions → perf → Run workflow** 手动触发。
 2. 第一次运行最慢：
-   - 克隆 ysyxSoC 和 rocket-chip（包括子模块）；
+   - 克隆 ysyxSoC，再由 ysyxSoC 的 `make dev-init` 初始化子模块 rocket-chip，并打上 ysyxSoC 自带的 `patch/rocket-chip.patch`；
    - 用 mill 编译 rocket-chip，生成 `ysyxSoCFull.v`，耗时几十分钟。
 
    之后 ysyxSoC 的 gitlink 不变，这一步就会被跳过，整个 job 大约是"编译 npc + Verilator + 仿真 + 综合 + STA"的时间。

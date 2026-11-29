@@ -1,0 +1,25 @@
+From ccef7274e00057cc2908d1f4cfabb578f6b7bd5a Mon Sep 17 00:00:00 2001
+From: Sun Haoyi <2991339684@qq.com>
+Date: Sun, 29 Nov 2026 17:34:39 +0800
+Subject: [PATCH] =?UTF-8?q?rocket-chip:=20=E6=94=B9=E5=9B=9E=E4=B8=8A?=
+ =?UTF-8?q?=E6=B8=B8=20commit,=20=E8=A1=A5=E4=B8=81=E7=94=B1=20make=20dev-?=
+ =?UTF-8?q?init=20=E6=89=93?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ rocket-chip | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/rocket-chip b/rocket-chip
+index 6d70dc9e..d0c6b50f 160000
+--- a/rocket-chip
++++ b/rocket-chip
+@@ -1 +1 @@
+-Subproject commit 6d70dc9e2c4005d862d3611ce8af123afa593f98
++Subproject commit d0c6b50fdefcdbe121e9788433ea51f7efaf1d32
+-- 
+2.43.0
+
