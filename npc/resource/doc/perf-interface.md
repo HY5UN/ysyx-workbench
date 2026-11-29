@@ -1,58 +1,63 @@
 # 性能与 PPA 评估接口规范
 
-本文档约定 `make perf` 的入口、输出文件与 JSON 字段。分析脚本只依赖这里列出的内容；入口背后的实现（仿真流程、SoC 配置、报告格式等）可以随仓库自由演进。
+本文档约定 `make perf-sim` / `make perf-ppa` 的入口、输出文件与 JSON 字段。分析脚本只依赖这里列出的内容；入口背后的实现（仿真流程、SoC 配置、报告格式等）可以随仓库自由演进。
 
 状态：已实现。
 
-## 1. 入口 `make perf`
+## 1. 入口
 
 ### 1.1 用法
 
 在 `npc/` 下执行：
 
 ```bash
-make perf BENCH=<name> ARGS=<mainargs> [PERF_CPU_MHZ=500] [SYN_FLATTEN=1]
+make perf-sim BENCH=<name> ARGS=<mainargs> [PERF_CPU_MHZ=500]   # 仿真, 每个 benchmark 一份数据
+make perf-ppa [PERF_CPU_MHZ=500] [SYN_FLATTEN=1]                 # 综合与 STA, 每个 commit 一份数据
+make perf BENCH=<name> ARGS=<mainargs> [...]                     # 依次执行以上两步
 ```
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `BENCH` | `microbench` | am-kernels 中的程序（`benchmarks/` 或 `kernels/` 下） |
 | `ARGS` | `test` | 传给程序的 mainargs（与历史数据一致） |
-| `PERF_CPU_MHZ` | `500` | 假定的 CPU 频率：校准访存延迟、换算执行时间，同时作为综合与 STA 的约束频率 |
-| `SYN_FLATTEN` | `1` | `1` 展平后综合；`0` 保留层次，额外报告各模块面积（数据不可与展平的比较，见 3.3） |
+| `PERF_CPU_MHZ` | `500` | 假定的 CPU 频率：仿真中用于校准访存延迟、换算执行时间；PPA 中作为综合与 STA 的约束频率。两步必须使用同一个值 |
+| `SYN_FLATTEN` | `1` | 只影响 PPA。`1` 展平后综合；`0` 保留层次，额外报告各模块面积（数据不可与展平的比较，见 3.3） |
 
 - **只在 ysyxSoC 上评估性能，永不在 NPC 平台上评估。**
 - 设备频率固定为 100MHz，访存延迟系数 `SOC_DELAY_R = PERF_CPU_MHZ / 100`，默认为 5。该值在仿真启动时通过 plusarg `+soc_delay_q16` 传入 delayer，修改它无需重新生成 Verilog 或重新编译仿真器。
-- 每次调用只运行一个 benchmark，需要多个时由调用方循环。
+- `perf-sim` 每次只运行一个 benchmark，需要多个时由调用方循环。PPA 与 benchmark 无关，同一 commit 只需运行一次 `perf-ppa`。
+- 两步互不依赖，可以分开运行（例如在 CI 的不同 job 中），也不需要合并：两份 JSON 各自归档，由读取方按 commit 组合。
 
 ### 1.2 流程与输出
 
-输出路径：`build/perf/<BENCH>-<ARGS>.json`（`SYN_FLATTEN=0` 时为 `<BENCH>-<ARGS>-hier.json`，不覆盖展平的结果）
+| 入口 | 输出 | `kind` |
+|---|---|---|
+| `perf-sim` | `build/perf/sim-<BENCH>-<ARGS>.json` | `"sim"` |
+| `perf-ppa` | `build/perf/ppa.json`（`SYN_FLATTEN=0` 时为 `ppa-hier.json`，不覆盖展平的结果） | `"ppa"` |
 
-1. **仿真**：在 ysyxSoC 上运行程序。仿真器接收 harness 参数 `PERF_JSON=<path>`（与 `IMG=`、`BUILD=` 同样由 `parse_args` 解析），打印性能仪表盘后把 `meta` / `stable` / `counters` / `params` 写成 JSON（`npc/csrc/utils/performance_event.cpp` 的 `perf_write_json`）。仪表盘只供人阅读，**不作为机器解析的来源**。
-   - `meta` 中仿真器自身无法得知的字段由 `make perf` 以 harness 参数 `PERF_COMMIT`、`PERF_DIRTY`、`PERF_BENCH`、`PERF_ARGS`、`PERF_CPU_MHZ`、`PERF_DEV_MHZ` 传入；`soc_delay_r` 取自 plusarg `+soc_delay_q16`，`result`、`sim_seconds` 由仿真器记录。直接运行仿真器时缺少的字段为 `null`。
+1. **仿真**（`perf-sim`）：在 ysyxSoC 上运行程序。仿真器接收 harness 参数 `PERF_JSON=<path>`（与 `IMG=`、`BUILD=` 同样由 `parse_args` 解析），打印性能仪表盘后把 `meta` / `stable` / `counters` / `params` 写成 JSON（`npc/csrc/utils/performance_event.cpp` 的 `perf_write_json`）。仪表盘只供人阅读，**不作为机器解析的来源**。
+   - `meta` 中仿真器自身无法得知的字段由 `make perf-sim` 以 harness 参数 `PERF_COMMIT`、`PERF_DIRTY`、`PERF_BENCH`、`PERF_ARGS`、`PERF_CPU_MHZ`、`PERF_DEV_MHZ` 传入；`soc_delay_r` 取自 plusarg `+soc_delay_q16`，`result`、`sim_seconds` 由仿真器记录。直接运行仿真器时缺少的字段为 `null`。
    - 计数器来源：RTL 中由 `Perf.acc` 声明并在硬件中累加（`npc/src/main/scala/utils/Perf.scala`），ebreak 时通过 DPI-C `perf_report(name, value)` 报告给仿真器。`counters` 即全部报告的计数器。
-2. **综合与 STA**：以 `PERF_CPU_MHZ` 为约束运行 `make syn sta`，结果在 `tools/yosys-sta/result/<CORENAME>-<MHz>MHz[-hier]/`。RTL 未变化时复用已有结果。
-3. **PPA 提取**：`npc/scripts/ppa.py <result_dir> --merge <json>` 从报告中提取 `ppa` 段与综合条件，合并进同一个 JSON（见第 3 节）。也可单独运行 `ppa.py <result_dir>` 查看任意一次综合的结果。
+2. **综合与 STA**（`perf-ppa`）：以 `PERF_CPU_MHZ` 为约束运行 `make syn sta`，结果在 `tools/yosys-sta/result/<CORENAME>-<MHz>MHz[-hier]/`。RTL 未变化时复用已有结果。
+3. **PPA 提取**（`perf-ppa`）：`npc/scripts/ppa.py <result_dir> -o <json> --commit <C> --dirty <D>` 从报告中提取 PPA 与综合条件，写成 PPA JSON（见第 3 节）。不加 `-o` 时打印到标准输出，可用来查看任意一次综合的结果。
 
 ### 1.3 失败判定
 
-以下任一情况，`make perf` 返回非 0，且不产生可归档的结果（已写出的数据改名为 `<BENCH>-<ARGS>.failed.json`）：
+以下任一情况，对应的入口返回非 0，且不产生可归档的结果：
 
-- HIT BAD TRAP
-- 超时
-- 性能计数窗口未开启
-- 未生成 JSON
-- 综合或 STA 失败
-- `ppa.stable` 的任一字段无法从报告中解析
+- `perf-sim`：HIT BAD TRAP（已写出的数据改名为 `sim-<BENCH>-<ARGS>.failed.json`）、超时、性能计数窗口未开启、未生成 JSON
+- `perf-ppa`：综合或 STA 失败、`stable` 的任一字段无法从报告中解析（不写出任何文件）
 
 `fmax_mhz < PERF_CPU_MHZ` 时只给出警告（此时按假定频率校准的性能数据偏乐观），不视为失败。
 
 ## 2. 数据格式（schema 1）
 
+两种 JSON 共用 `schema` 版本号，以 `kind` 区分。仿真数据：
+
 ```json
 {
   "schema": 1,
+  "kind": "sim",
   "meta": {
     "commit": "28bb300e",
     "dirty": false,
@@ -62,11 +67,7 @@ make perf BENCH=<name> ARGS=<mainargs> [PERF_CPU_MHZ=500] [SYN_FLATTEN=1]
     "dev_mhz": 100,
     "soc_delay_r": 5.0,
     "result": "good_trap",
-    "sim_seconds": 26.2,
-    "syn_mhz": 500,
-    "pdk": "nangate45",
-    "power_toggle": 0.1,
-    "syn_flatten": true
+    "sim_seconds": 26.2
   },
   "stable": {
     "cycles": 13636999,
@@ -82,52 +83,82 @@ make perf BENCH=<name> ARGS=<mainargs> [PERF_CPU_MHZ=500] [SYN_FLATTEN=1]
     "icache_bytes": 32,
     "icache_block_bytes": 16,
     "icache_ways": 1
+  }
+}
+```
+
+PPA 数据：
+
+```json
+{
+  "schema": 1,
+  "kind": "ppa",
+  "meta": {
+    "commit": "28bb300e",
+    "dirty": false,
+    "syn_mhz": 500,
+    "pdk": "nangate45",
+    "power_toggle": 0.1,
+    "syn_flatten": true,
+    "yosys_version": "0.66+154",
+    "ieda_version": "v0.1.0-964-g65c39fd28aa0dc0cdd56325df07f6e440069061b"
   },
-  "ppa": {
-    "stable": {
-      "area_um2": 14376.502,
-      "seq_area_um2": 7583.394,
-      "fmax_mhz": 1106.465,
-      "wns_ns": 1.096,
-      "tns_ns": 0.0,
-      "power_mw": 8.074
-    },
-    "counters": {
-      "cells": 7141,
-      "critical_endpoint": "_ica_io_axi_ar_addr_22__reg_p:D",
-      "whs_ns": 0.078,
-      "power_internal_mw": 7.841,
-      "power_switch_mw": 0.0,
-      "power_leakage_mw": 0.233
-    }
+  "stable": {
+    "area_um2": 14376.502,
+    "seq_area_um2": 7583.394,
+    "fmax_mhz": 1106.465,
+    "wns_ns": 1.096,
+    "tns_ns": 0.0,
+    "power_mw": 8.074
+  },
+  "counters": {
+    "cells": 7141,
+    "critical_endpoint": "_ica_io_axi_ar_addr_22__reg_p:D",
+    "whs_ns": 0.078,
+    "power_internal_mw": 7.841,
+    "power_switch_mw": 0.0,
+    "power_leakage_mw": 0.233
   }
 }
 ```
 
 ### 2.1 分层约定
 
-| 层 | 内容 | 约定 |
-|---|---|---|
-| `meta` | 本次运行的身份信息与运行 / 综合条件 | 字段固定 |
-| `stable` | 与微结构无关的核心性能指标 | **定义冻结**：任何版本都必须提供，语义永不改变 |
-| `counters` | 当前微结构的原始性能计数 | 可随时增删 |
-| `params` | 当前微结构参数（cache 容量、BTB 表项数等），可选 | 可随时增删 |
-| `ppa.stable` | 核心 PPA 指标 | **定义冻结** |
-| `ppa.counters` | 其余 PPA 数据 | 可随时增删 |
+| 层 | sim | ppa | 约定 |
+|---|---|---|---|
+| `kind` | `"sim"` | `"ppa"` | 固定 |
+| `meta` | 身份信息与运行条件 | 身份信息与综合条件 | 字段固定 |
+| `stable` | 与微结构无关的核心性能指标（2.3） | 核心 PPA 指标（3.1） | **定义冻结**：任何版本都必须提供，语义永不改变 |
+| `counters` | 当前微结构的原始性能计数（2.4） | 其余 PPA 数据（3.2） | 可随时增删 |
+| `params` | 当前微结构参数（cache 容量、BTB 表项数等），可选（2.5） | 无 | 可随时增删 |
 
-`schema` 版本号覆盖 `meta`、`stable` 与 `ppa.stable`。`counters`、`params`、`ppa.counters` 的增删不改变版本号。
+`schema` 版本号覆盖 `kind`、`meta` 与两种 `stable`。`counters`、`params` 的增删不改变版本号。
+
+派生量（如每面积性能）不存储，由读取方组合同一 commit 的 sim 与 ppa 数据计算。
 
 ### 2.2 `meta`
 
+两种数据共有：
+
 | 字段 | 含义 | 来源 |
 |---|---|---|
-| `commit` | 主仓库 commit 哈希 | `make perf` |
-| `dirty` | 主仓库或嵌入仓库（ysyxSoC、yosys-sta 等）的已跟踪文件是否有未提交修改。嵌入仓库自己的子模块不计，因为 ysyxSoC 的 `make dev-init` 会给 rocket-chip 打补丁而不提交 | `make perf` |
-| `bench` / `args` | 程序名与 mainargs | `make perf` |
-| `cpu_mhz` / `dev_mhz` | 假定的 CPU 频率与设备频率 | `make perf` |
+| `commit` | 主仓库 commit 哈希 | `make perf-sim` / `make perf-ppa` |
+| `dirty` | 主仓库或嵌入仓库（ysyxSoC、yosys-sta 等）的已跟踪文件是否有未提交修改。嵌入仓库自己的子模块不计，因为 ysyxSoC 的 `make dev-init` 会给 rocket-chip 打补丁而不提交 | 同上 |
+
+仅 sim：
+
+| 字段 | 含义 | 来源 |
+|---|---|---|
+| `bench` / `args` | 程序名与 mainargs | `make perf-sim` |
+| `cpu_mhz` / `dev_mhz` | 假定的 CPU 频率与设备频率 | `make perf-sim` |
 | `soc_delay_r` | 实际使用的访存延迟系数 | 仿真器 |
 | `result` | `good_trap` / `bad_trap`（超时时不写出 JSON） | 仿真器 |
 | `sim_seconds` | 仿真耗时（墙钟时间） | 仿真器 |
+
+仅 ppa：
+
+| 字段 | 含义 | 来源 |
+|---|---|---|
 | `syn_mhz` | 综合与 STA 的约束频率 | `ppa.py`，取自结果目录名 |
 | `pdk` | 工艺库 | `ppa.py`，取自 `tools/yosys-sta/Makefile` |
 | `power_toggle` | 功耗分析假定的翻转率 | `ppa.py`，取自 `tools/yosys-sta/scripts/sta.tcl` |
@@ -139,7 +170,7 @@ make perf BENCH=<name> ARGS=<mainargs> [PERF_CPU_MHZ=500] [SYN_FLATTEN=1]
 
 yosys-sta 以 "上游 + 补丁" 管理（`patch/yosys-sta/`，`make -C patch apply-yosys-sta` 还原），其中 `bin/iEDA` 与 `pdk/` 不在版本控制中，当前使用的 iEDA 版本记录在 `npc/tools/yosys-sta/README.md` 末尾。更换 `bin/iEDA` 后 STA 会自动重跑。
 
-### 2.3 `stable`
+### 2.3 仿真的 `stable`
 
 所有字段**均来自性能计数窗口**（见 2.6），分子与分母取自同一窗口。
 
@@ -150,7 +181,7 @@ yosys-sta 以 "上游 + 补丁" 管理（`patch/yosys-sta/`，`make -C patch app
 | `ipc` | `instrs / cycles`，必须严格等于两者之比 |
 | `time_us` | `cycles / cpu_mhz`，按假定频率换算的执行时间 |
 
-### 2.4 `counters`
+### 2.4 仿真的 `counters`
 
 - 只存原始计数，类型为 `uint64`，不存比值；IPC、命中率、平均延迟等派生量在分析时计算。
 - 命名使用 snake_case 并带模块前缀，如 `if_`、`lsu_`、`bp_`、`icache_`。
@@ -175,7 +206,7 @@ microbench 等程序会读取计时器，因此访存延迟或核心时序变化
 
 ## 3. PPA
 
-### 3.1 `ppa.stable`
+### 3.1 PPA 的 `stable`
 
 | 字段 | 定义 | 提取自 |
 |---|---|---|
@@ -190,7 +221,7 @@ microbench 等程序会读取计时器，因此访存延迟或核心时序变化
 - 在本流程中综合结果与约束频率无关（500MHz 与 800MHz 的网表面积、单元数、路径延迟完全相同），因此 `area_um2`、`seq_area_um2`、`fmax_mhz`、`power_mw` 可跨 `syn_mhz` 比较，`wns_ns`、`tns_ns` 不可。若改变综合策略，需重新确认这一点。
 - `power_mw` 基于假定翻转率（`meta.power_toggle`），不是仿真得到的真实活动，只适合 commit 之间的相对比较。
 
-### 3.2 `ppa.counters`
+### 3.2 PPA 的 `counters`
 
 可随时增删，值可以是数字或字符串。当前包括：
 
@@ -213,4 +244,4 @@ microbench 等程序会读取计时器，因此访存延迟或核心时序变化
 
 ### 3.4 修改提取逻辑
 
-提取逻辑集中在 `npc/scripts/ppa.py`。yosys-sta 报告格式变化时只修改该脚本；`ppa.stable` 任一字段解析失败时脚本报错退出，`make perf` 随之失败，不会写出不完整的数据。
+提取逻辑集中在 `npc/scripts/ppa.py`。yosys-sta 报告格式变化时只修改该脚本；`stable` 任一字段解析失败时脚本报错退出，`make perf-ppa` 随之失败，不会写出不完整的数据。

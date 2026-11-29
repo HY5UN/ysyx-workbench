@@ -142,17 +142,21 @@ jobs:
           fetch "$AM_KERNELS_URL" "$AM_KERNELS_REV" am-kernels
           fetch "$NVBOARD_URL" "$NVBOARD_REV" nvboard
 
-      - name: make perf
+      # 各项互不依赖, 一项失败不影响其余项
+      - name: make perf-sim / perf-ppa
         working-directory: npc
         run: |
           failed=""
           for c in $PERF_CASES; do
-            echo "::group::make perf BENCH=${c%%:*} ARGS=${c#*:}"
-            make perf BENCH="${c%%:*}" ARGS="${c#*:}" SYN_FLATTEN="$SYN_FLATTEN" || failed="$failed $c"
+            echo "::group::make perf-sim BENCH=${c%%:*} ARGS=${c#*:}"
+            make perf-sim BENCH="${c%%:*}" ARGS="${c#*:}" || failed="$failed sim:$c"
             echo "::endgroup::"
           done
+          echo "::group::make perf-ppa SYN_FLATTEN=$SYN_FLATTEN"
+          make perf-ppa SYN_FLATTEN="$SYN_FLATTEN" || failed="$failed ppa"
+          echo "::endgroup::"
           if [ -n "$failed" ]; then
-            echo "::error::make perf 失败:$failed"
+            echo "::error::失败:$failed"
             exit 1
           fi
 
@@ -173,25 +177,37 @@ jobs:
           fi
 
           # commit message 中以 "Perf:" 开头的行是本次迭代的性能预期
-          note=$RUNNER_TEMP/perf-note.txt
-          git log -1 --format=%B "$GITHUB_SHA" | sed -n 's/^Perf:[[:space:]]*//p' > "$note"
+          note=$(git log -1 --format=%B "$GITHUB_SHA" | sed -n 's/^Perf:[[:space:]]*//p')
+          if [ -n "$note" ]; then
+            { echo "### 本次迭代的预期"; echo; echo "commit message 中的 \`Perf:\` 行"; echo
+              printf '%s\n' "$note" | sed 's/^/- /'; echo; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          # 应当产生的数据: 一份 PPA 和每个 case 一份仿真数据, 各自独立归档
+          out=npc/build/perf
+          ppa=ppa$([ "$SYN_FLATTEN" = 0 ] && echo -hier || true)
+          names=$ppa
+          for c in $PERF_CASES; do names="$names sim-${c%%:*}-${c#*:}"; done
 
           archived=0
-          for f in npc/build/perf/*.json; do
-            [ -e "$f" ] || continue
-            name=$(basename "$f" .json)
-            case $name in
-              *.failed)
-                echo "### ${name%.failed} 失败" >> "$GITHUB_STEP_SUMMARY"
-                echo "数据见 artifact 中的 $name.json" >> "$GITHUB_STEP_SUMMARY"
-                continue ;;
-            esac
+          for name in $names; do
+            f=$out/$name.json
+            if [ ! -e "$f" ]; then
+              echo "### $name 失败" >> "$GITHUB_STEP_SUMMARY"
+              if [ -e "$out/$name.failed.json" ]; then
+                echo "数据见 artifact 中的 $name.failed.json" >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "没有产生数据, 见 make 步骤的日志" >> "$GITHUB_STEP_SUMMARY"
+              fi
+              continue
+            fi
             # 基线: 沿第一父提交向上找最近一个有同名数据的 commit
-            base=()
+            opts=()
             for c in $(git rev-list --first-parent --skip=1 --max-count=200 "$GITHUB_SHA"); do
-              if [ -f "$data/runs/$c/$name.json" ]; then base=(--base "$data/runs/$c/$name.json"); break; fi
+              if [ -f "$data/runs/$c/$name.json" ]; then opts=(--base "$data/runs/$c/$name.json"); break; fi
             done
-            python3 npc/scripts/perf_report.py "$f" "${base[@]}" --note "$note" --title "$name" >> "$GITHUB_STEP_SUMMARY"
+            if [[ $name == sim-* && -e $out/$ppa.json ]]; then opts+=(--ppa "$out/$ppa.json"); fi
+            python3 npc/scripts/perf_report.py "$f" "${opts[@]}" >> "$GITHUB_STEP_SUMMARY"
 
             if python3 -c 'import json, sys; sys.exit(not json.load(open(sys.argv[1]))["meta"].get("dirty"))' "$f"; then
               echo "::warning::$name: meta.dirty = true, 不归档"

@@ -1,6 +1,6 @@
 # 性能 CI
 
-每次 push 到 master，CI 会在 ysyxSoC 上运行 `make perf`（性能 + PPA，见 [perf-interface.md](perf-interface.md)），把 JSON 归档到 `perf-data` 分支，并在 job summary 里和最近一个有数据的祖先 commit 对比。
+每次 push 到 master，CI 会在 ysyxSoC 上对每个 benchmark 运行 `make perf-sim`，再运行一次 `make perf-ppa`（见 [perf-interface.md](perf-interface.md)），把得到的 JSON 各自归档到 `perf-data` 分支，并在 job summary 里分别和最近一个有同名数据的祖先 commit 对比。
 
 - workflow：`.github/workflows/perf.yml`
 - 对比脚本：`npc/scripts/perf_report.py`（本地也能用，见第 4 节）
@@ -19,7 +19,7 @@ GitHub 提供的 runner 上没有 iEDA、PDK、Verilator 5、oss-cad-suite 和 R
 2. 按 `patch/` 还原 ysyxSoC 和 yosys-sta（gitlink 没变时复用），增量生成 `ysyxSoCFull.v`；
 3. 把 runner 上固定目录中的 `bin/`（iEDA）和 `pdk/` 链接进 yosys-sta；
 4. 从上游拉取固定 commit 的 am-kernels 和 nvboard；
-5. 对 `PERF_CASES` 中的每一项运行 `make perf`；
+5. 对 `PERF_CASES` 中的每一项运行 `make perf-sim`，再运行一次 `make perf-ppa`。各项互不依赖，一项失败不影响其余项；
 6. 生成对比报告，归档到 `perf-data`，上传 artifact。
 
 ## 2. 一次性搭建
@@ -96,27 +96,30 @@ sudo ./svc.sh install $USER && sudo ./svc.sh start   # 注册为 systemd 服务�
 
    之后 ysyxSoC 的 gitlink 不变，这一步就会被跳过，整个 job 大约是"编译 npc + Verilator + 仿真 + 综合 + STA"的时间。
 3. 遇到失败时，先看是哪一步失败，再看最后一步上传的 artifact：
-   - `npc/build/perf/` 下的 JSON（包括 `.failed.json`）；
+   - `npc/build/perf/` 下的 JSON（包括 `.failed.json`，只有仿真会产生）；
    - yosys-sta 的报告和日志。
 
 ## 4. 使用结果
 
 ### 4.1 job summary
 
-每个 run 的 Summary 页面会给出以下内容：
+每个 run 的 Summary 页面先列出 commit message 中的 `Perf:` 行（见 4.2），然后 PPA 和每个 benchmark 各占一节，每节包括：
 
-- 冻结指标（`stable` 和 `ppa.stable`）的基线值、本次值和相对变化。变化超过 0.1% 时用 🟢 / 🔴 标出变好还是变差。
-- 折叠起来的变化列表：`counters`、`params`、`ppa.counters` 中变化了的项。
+- 冻结指标（`stable`）的基线值、本次值和相对变化。变化超过 0.1% 时用 🟢 / 🔴 标出变好还是变差。
+- 折叠起来的变化列表：`counters`、`params` 中变化了的项。
 - 警告，以下情况都会出现：
   - 运行或综合条件与基线不同（频率、PDK、工具版本、是否展平等）；
-  - `fmax` 低于假定的 CPU 频率；
+  - `fmax` 低于约束频率（即假定的 CPU 频率）；
+  - 仿真假定的 CPU 频率与 PPA 的约束频率不同；
   - 工作区不干净。
 
-**基线**是沿第一父提交往上，最近一个在 `perf-data` 里有同名数据的 commit。所以中间有 commit 没触发 CI（比如只改了文档），也不影响对比。
+失败或没有产生数据的项单独列出。
+
+**基线**按文件分别查找：沿第一父提交往上，最近一个在 `perf-data` 里有同名数据的 commit。所以中间有 commit 没触发 CI（比如只改了文档），或者某个 commit 只有 PPA 没有仿真数据，都不影响对比。
 
 ### 4.2 写下每次迭代的预期
 
-在 commit message 里加以 `Perf:` 开头的行，写下这次改动预期的效果和原因。CI 会把这些行放在对比表上方，方便和实际结果对照：
+在 commit message 里加以 `Perf:` 开头的行，写下这次改动预期的效果和原因。CI 会把这些行放在所有对比表上方，方便和实际结果对照：
 
 ```
 ICache 改为 2 路组相联
@@ -133,19 +136,22 @@ Perf: 面积 +8% (多一组 tag 和 PLRU 状态)
 
 ```
 runs/<完整 commit 哈希>/
-  <BENCH>-<ARGS>.json      make perf 的输出, 格式见 perf-interface.md
+  sim-<BENCH>-<ARGS>.json  make perf-sim 的输出, 每个 benchmark 一份
+  ppa.json                 make perf-ppa 的输出 (手动选择不展平时为 ppa-hier.json)
   commit.txt               commit 哈希、时间和完整 commit message
 ```
 
-- 只归档 master 上 `meta.dirty = false` 的结果；同一个 commit 重新运行会覆盖。
+格式见 perf-interface.md。两种数据不合并，需要组合时（如每面积性能）按 commit 读取两份文件。
+
+- 只归档 master 上 `meta.dirty = false` 的结果，每个文件单独判断；同一个 commit 重新运行会覆盖。
 - 在本地读取数据：
 
   ```bash
   git fetch origin perf-data
-  git show origin/perf-data:runs/<commit>/microbench-test.json
+  git show origin/perf-data:runs/<commit>/sim-microbench-test.json
   ```
 
-- 本地对比任意两份数据：
+- 本地对比任意两份同类数据（两份 sim 或两份 ppa）：
 
   ```bash
   python3 npc/scripts/perf_report.py <本次.json> --base <基线.json>
@@ -156,13 +162,13 @@ runs/<完整 commit 哈希>/
 | 需求 | 做法 |
 |---|---|
 | 增加 benchmark | 修改 workflow 中 `PERF_CASES` 的默认值，如 `microbench:test coremark:` |
-| 看各模块面积 | 手动触发，`syn_flatten` 选 `0`，结果名带 `-hier`，和展平的数据分开对比 |
+| 看各模块面积 | 手动触发，`syn_flatten` 选 `0`，PPA 结果名为 `ppa-hier`，和展平的数据分开对比；仿真数据不受影响 |
 | 升级 am-kernels / nvboard | 修改 workflow 中的 `*_REV`（完整哈希）。am-kernels 的程序变了，cycles 也会变，这时要在 commit message 里说明 |
 | 改 ysyxSoC / yosys-sta | 在嵌入仓库里 commit，再执行 `make -C patch export-<仓库>`，最后提交主仓库。忘了 export 的话，CI 会在还原时报错 |
 
 ## 6. 本地与 CI 的差异
 
-CI 使用上游原版的 am-kernels。本地的 `am-kernels/benchmarks/microbench/src/bench.c` 有改动：默认参数不同，结尾多一行 `printf`。所以本地 `make perf` 的指令数和周期数会和 CI 有少量差别。要让两边一致，可以恢复本地文件：
+CI 使用上游原版的 am-kernels。本地的 `am-kernels/benchmarks/microbench/src/bench.c` 有改动：默认参数不同，结尾多一行 `printf`。所以本地 `make perf-sim` 的指令数和周期数会和 CI 有少量差别。要让两边一致，可以恢复本地文件：
 
 ```bash
 git -C ~/ysyx-workbench/am-kernels checkout benchmarks/microbench/src/bench.c

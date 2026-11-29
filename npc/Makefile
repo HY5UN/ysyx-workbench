@@ -194,7 +194,7 @@ sta:
 clean:
 	-rm -rf $(BUILD_DIR)
 
-.PHONY: sim sim-ysyxsoc syn sta rt rt-soc perf mi mi-soc clean
+.PHONY: sim sim-ysyxsoc syn sta rt rt-soc perf perf-sim perf-ppa mi mi-soc clean
 
 
 -include ./tools/iverilog/iverilog.mk
@@ -218,18 +218,22 @@ mi-soc:
 
 # ==============================================================================
 # 性能评估 (接口见 resource/doc/perf-interface.md)
-#   make perf [BENCH=microbench] [ARGS=test] [PERF_CPU_MHZ=500] [SYN_FLATTEN=1]
-# 在 ysyxSoC 上运行程序, 再以 PERF_CPU_MHZ 为约束综合并做 STA (RTL 未变时复用结果),
-# 由 scripts/ppa.py 把 PPA 合并进同一个 JSON; 成功时写出 build/perf/<BENCH>-<ARGS>.json,
-# 失败时返回非 0, 已写出的数据 (若有) 改名为 <BENCH>-<ARGS>.failed.json
+#   make perf-sim [BENCH=microbench] [ARGS=test] [PERF_CPU_MHZ=500]
+#     在 ysyxSoC 上运行程序, 写出 build/perf/sim-<BENCH>-<ARGS>.json
+#   make perf-ppa [PERF_CPU_MHZ=500] [SYN_FLATTEN=1]
+#     以 PERF_CPU_MHZ 为约束综合并做 STA (RTL 未变时复用结果), 由 scripts/ppa.py
+#     写出 build/perf/ppa.json (SYN_FLATTEN=0 时为 ppa-hier.json)
+#   make perf  依次执行以上两步
+# 失败时返回非 0; 仿真已写出的数据 (若有) 改名为 sim-<BENCH>-<ARGS>.failed.json
 # ==============================================================================
 BENCH        ?= microbench
 ARGS         ?= test
 PERF_CPU_MHZ ?= 500
 PERF_DEV_MHZ  = 100
 PERF_DIR      = $(abspath $(BUILD_DIR)/perf)
-PERF_OUT      = $(PERF_DIR)/$(BENCH)-$(ARGS)$(if $(filter 0,$(SYN_FLATTEN)),-hier).json
-PERF_TMP      = $(PERF_OUT).tmp
+PERF_SIM_OUT  = $(PERF_DIR)/sim-$(BENCH)-$(ARGS).json
+PERF_SIM_TMP  = $(PERF_SIM_OUT).tmp
+PERF_PPA_OUT  = $(PERF_DIR)/ppa$(if $(filter 0,$(SYN_FLATTEN)),-hier).json
 PPA_RESULT_DIR = $(YOSYS_STA_DIR)/result/$(CORENAME)-$(PERF_CPU_MHZ)MHz$(if $(filter 0,$(SYN_FLATTEN)),-hier)
 BENCH_DIR     = $(firstword $(wildcard $(abspath ../am-kernels/benchmarks/$(BENCH) ../am-kernels/kernels/$(BENCH))))
 
@@ -239,6 +243,9 @@ PERF_STATUS_CMD = cd .. && git status --porcelain --untracked-files=no --ignore-
 	git ls-files -s | awk '$$1 == 160000 { print $$4 }' | while read -r d; do \
 		if [ -e "$$d/.git" ]; then git -C "$$d" status --porcelain --untracked-files=no --ignore-submodules=dirty; fi; \
 	done
+# 在 recipe 中展开, 两种数据记录同样的 commit / dirty
+PERF_COMMIT_SH = $$(git -C .. rev-parse --short HEAD)
+PERF_DIRTY_SH  = $$(test -z "$$($(PERF_STATUS_CMD))" && echo false || echo true)
 
 # 由 make perf 以命令行变量逐级传到 sim-ysyxsoc, 平时为空
 ifneq ($(PERF_JSON),)
@@ -247,24 +254,34 @@ PERF_SIM_ARGS = PERF_JSON=$(PERF_JSON) PERF_BENCH=$(PERF_BENCH) PERF_ARGS=$(PERF
                 PERF_COMMIT=$(PERF_COMMIT) PERF_DIRTY=$(PERF_DIRTY)
 endif
 
-perf:
-	@test -n "$(BENCH_DIR)" || { echo "make perf: benchmark '$(BENCH)' not found"; exit 1; }
+perf-sim:
+	@test -n "$(BENCH_DIR)" || { echo "make perf-sim: benchmark '$(BENCH)' not found"; exit 1; }
 	@mkdir -p $(PERF_DIR)
-	@: > $(PERF_TMP)
+	@rm -f $(PERF_SIM_OUT) $(PERF_SIM_OUT:.json=.failed.json)
+	@: > $(PERF_SIM_TMP)
 	-$(MAKE) -C $(BENCH_DIR) run ARCH=riscv32e-ysyxsoc mainargs=$(ARGS) \
 		SOC_DELAY_R=$$(awk 'BEGIN { print $(PERF_CPU_MHZ) / $(PERF_DEV_MHZ) }') \
-		PERF_JSON=$(PERF_TMP) PERF_BENCH=$(BENCH) PERF_ARGS=$(ARGS) \
+		PERF_JSON=$(PERF_SIM_TMP) PERF_BENCH=$(BENCH) PERF_ARGS=$(ARGS) \
 		PERF_CPU_MHZ=$(PERF_CPU_MHZ) PERF_DEV_MHZ=$(PERF_DEV_MHZ) \
-		PERF_COMMIT=$$(git -C .. rev-parse --short HEAD) \
-		PERF_DIRTY=$$(test -z "$$($(PERF_STATUS_CMD))" && echo false || echo true)
-	@test -s $(PERF_TMP) || { mv -f $(PERF_TMP) $(PERF_OUT:.json=.failed.json); \
-		echo "make perf: no JSON written (timeout or window never opened)"; exit 1; }
-	@python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["meta"]["result"] != "good_trap")' $(PERF_TMP) \
-		|| { mv -f $(PERF_TMP) $(PERF_OUT:.json=.failed.json); echo "make perf: program did not hit good trap"; exit 1; }
+		PERF_COMMIT=$(PERF_COMMIT_SH) PERF_DIRTY=$(PERF_DIRTY_SH)
+	@test -s $(PERF_SIM_TMP) || { rm -f $(PERF_SIM_TMP); \
+		echo "make perf-sim: no JSON written (timeout or window never opened)"; exit 1; }
+	@python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["meta"]["result"] != "good_trap")' $(PERF_SIM_TMP) \
+		|| { mv -f $(PERF_SIM_TMP) $(PERF_SIM_OUT:.json=.failed.json); echo "make perf-sim: program did not hit good trap"; exit 1; }
+	@mv -f $(PERF_SIM_TMP) $(PERF_SIM_OUT)
+	@echo "make perf-sim: $(PERF_SIM_OUT)"
+
+perf-ppa:
+	@mkdir -p $(PERF_DIR)
+	@rm -f $(PERF_PPA_OUT)
 	@$(MAKE) syn CLK_FREQ_MHZ=$(PERF_CPU_MHZ) SYN_FLATTEN=$(SYN_FLATTEN) && \
 		$(MAKE) sta CLK_FREQ_MHZ=$(PERF_CPU_MHZ) SYN_FLATTEN=$(SYN_FLATTEN) \
-		|| { mv -f $(PERF_TMP) $(PERF_OUT:.json=.failed.json); echo "make perf: synthesis or STA failed"; exit 1; }
-	@python3 scripts/ppa.py $(PPA_RESULT_DIR) --merge $(PERF_TMP) \
-		|| { mv -f $(PERF_TMP) $(PERF_OUT:.json=.failed.json); echo "make perf: PPA extraction failed"; exit 1; }
-	@mv -f $(PERF_TMP) $(PERF_OUT)
-	@echo "make perf: $(PERF_OUT)"
+		|| { echo "make perf-ppa: synthesis or STA failed"; exit 1; }
+	@python3 scripts/ppa.py $(PPA_RESULT_DIR) -o $(PERF_PPA_OUT) \
+		--commit $(PERF_COMMIT_SH) --dirty $(PERF_DIRTY_SH) \
+		|| { echo "make perf-ppa: PPA extraction failed"; exit 1; }
+	@echo "make perf-ppa: $(PERF_PPA_OUT)"
+
+perf:
+	@$(MAKE) --no-print-directory perf-sim
+	@$(MAKE) --no-print-directory perf-ppa

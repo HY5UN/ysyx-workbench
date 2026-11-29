@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """从 yosys-sta 的结果目录提取 PPA 数据 (格式见 npc/resource/doc/perf-interface.md).
 
-    ppa.py <result_dir>                  # 打印 {"meta": ..., "ppa": ...}
-    ppa.py <result_dir> --merge <json>   # 合并进 make perf 的性能数据 JSON
+    ppa.py <result_dir>                                  # 打印 PPA JSON
+    ppa.py <result_dir> -o <json> --commit C --dirty D   # make perf-ppa 的用法
 
 result_dir 形如 tools/yosys-sta/result/<DESIGN>-<MHz>MHz[-hier].
-yosys-sta 报告格式变化时只需修改本脚本. ppa.stable 的任何字段解析失败都报错退出,
+yosys-sta 报告格式变化时只需修改本脚本. stable 的任何字段解析失败都报错退出,
 不写出不完整的数据.
 """
 import argparse
@@ -179,34 +179,41 @@ def extract(result_dir):
     return meta, {"stable": {k: stable[k] for k in order}, "counters": counters}
 
 
+SCHEMA = 1  # 与仿真器写出的 JSON 共用版本号
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("result_dir")
-    ap.add_argument("--merge", metavar="JSON", help="合并进该性能数据 JSON (原地修改)")
+    ap.add_argument("-o", "--output", metavar="JSON", help="写入该文件 (默认打印到标准输出)")
+    ap.add_argument("--commit", help="meta.commit, 默认为 null")
+    ap.add_argument("--dirty", choices=["true", "false"], help="meta.dirty, 默认为 null")
     args = ap.parse_args()
 
     try:
-        meta, ppa = extract(args.result_dir)
+        cond, ppa = extract(args.result_dir)
     except ParseError as e:
         sys.exit(f"ppa.py: {args.result_dir}: {e}")
 
-    if not args.merge:
-        json.dump({"meta": meta, "ppa": ppa}, sys.stdout, indent=2)
+    meta = {"commit": args.commit, "dirty": None if args.dirty is None else args.dirty == "true"}
+    meta.update(cond)
+    data = {"schema": SCHEMA, "kind": "ppa", "meta": meta, **ppa}
+
+    if args.output:
+        tmp = args.output + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+        os.replace(tmp, args.output)
+    else:
+        json.dump(data, sys.stdout, indent=2)
         print()
-        return
 
-    with open(args.merge) as f:
-        data = json.load(f)
-    data["meta"].update(meta)
-    data["ppa"] = ppa
-    with open(args.merge, "w") as f:
-        json.dump(data, f, indent=2)
-        f.write("\n")
-
-    cpu_mhz = data["meta"].get("cpu_mhz")
-    if cpu_mhz and ppa["stable"]["fmax_mhz"] < cpu_mhz:
-        print(f"ppa.py: warning: fmax {ppa['stable']['fmax_mhz']} MHz < cpu_mhz {cpu_mhz} MHz, "
-              "performance data is optimistic", file=sys.stderr)
+    # 约束频率即假定的 CPU 频率 (make perf-ppa 使用 PERF_CPU_MHZ)
+    fmax = ppa["stable"]["fmax_mhz"]
+    if fmax < meta["syn_mhz"]:
+        print(f"ppa.py: warning: fmax {fmax} MHz < syn_mhz {meta['syn_mhz']} MHz, "
+              "performance data assuming this frequency is optimistic", file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -1,44 +1,54 @@
 #!/usr/bin/env python3
-"""把一次 make perf 的 JSON 与基线对比, 输出 Markdown (格式见 npc/resource/doc/perf-interface.md).
+"""把一份性能或 PPA 数据与基线对比, 输出 Markdown (格式见 npc/resource/doc/perf-interface.md).
 
-    perf_report.py <cur.json>                          # 只列出本次结果
-    perf_report.py <cur.json> --base <base.json>       # 与基线对比
-    perf_report.py <cur.json> --base <b> --note <file> # 附上本次迭代的预期 (每行一条)
+    perf_report.py <cur.json>                      # 只列出本次结果
+    perf_report.py <cur.json> --base <base.json>   # 与基线对比 (两者 kind 必须相同)
+    perf_report.py <sim.json> --ppa <ppa.json>     # 额外检查 PPA 的约束频率与假定的 CPU 频率一致
 
+kind 为 "sim" (make perf-sim) 或 "ppa" (make perf-ppa), 每次报告一个文件.
 CI 用它生成 job summary (.github/workflows/perf.yml), 本地也可以用来比较两次结果.
-只读取 stable / ppa.stable 等冻结字段和 counters / params 的键值, 不解析其他内容.
+只读取 stable 等冻结字段和 counters / params 的键值, 不解析其他内容.
 """
 import argparse
 import json
+import sys
 
-# (段, 字段, 显示名, 方向): 方向 -1 越小越好, +1 越大越好, 0 无好坏
-METRICS = [
-    ("stable", "cycles", "周期数", -1),
-    ("stable", "instrs", "指令数", 0),
-    ("stable", "ipc", "IPC", +1),
-    ("stable", "time_us", "执行时间 (us)", -1),
-    ("ppa", "area_um2", "面积 (um²)", -1),
-    ("ppa", "seq_area_um2", "时序逻辑面积 (um²)", -1),
-    ("ppa", "fmax_mhz", "fmax (MHz)", +1),
-    ("ppa", "wns_ns", "WNS (ns)", +1),
-    ("ppa", "tns_ns", "TNS (ns)", +1),
-    ("ppa", "power_mw", "功耗 (mW)", -1),
-]
+# kind -> [(字段, 显示名, 方向)]: 方向 -1 越小越好, +1 越大越好, 0 无好坏
+METRICS = {
+    "sim": [
+        ("cycles", "周期数", -1),
+        ("instrs", "指令数", 0),
+        ("ipc", "IPC", +1),
+        ("time_us", "执行时间 (us)", -1),
+    ],
+    "ppa": [
+        ("area_um2", "面积 (um²)", -1),
+        ("seq_area_um2", "时序逻辑面积 (um²)", -1),
+        ("fmax_mhz", "fmax (MHz)", +1),
+        ("wns_ns", "WNS (ns)", +1),
+        ("tns_ns", "TNS (ns)", +1),
+        ("power_mw", "功耗 (mW)", -1),
+    ],
+}
 
-# 这些条件不同时, 对应的数据不可直接比较
-PERF_CONDITIONS = ["bench", "args", "cpu_mhz", "dev_mhz", "soc_delay_r"]
-PPA_CONDITIONS = ["syn_mhz", "pdk", "power_toggle", "syn_flatten", "yosys_version", "ieda_version"]
+# 这些条件不同时, 数据不可直接比较
+CONDITIONS = {
+    "sim": ["bench", "args", "cpu_mhz", "dev_mhz", "soc_delay_r"],
+    "ppa": ["syn_mhz", "pdk", "power_toggle", "syn_flatten", "yosys_version", "ieda_version"],
+}
+
+# 展开列出变化的段
+DETAIL_SECTIONS = {"sim": ["counters", "params"], "ppa": ["counters"]}
 
 THRESHOLD = 0.001  # 相对变化小于 0.1% 视为不变
 
 
 def load(path):
     with open(path) as f:
-        return json.load(f)
-
-
-def stable_of(data, section):
-    return data.get("stable", {}) if section == "stable" else data.get("ppa", {}).get("stable", {})
+        data = json.load(f)
+    if data.get("kind") not in METRICS:
+        sys.exit(f"perf_report.py: {path}: kind 应为 sim 或 ppa, 实际为 {data.get('kind')!r} (旧格式的数据?)")
+    return data
 
 
 def fmt(v):
@@ -70,66 +80,74 @@ def change(cur, base, direction):
 
 
 def flat_items(data):
-    """counters / params / ppa.counters 展开为 {显示键: 值}"""
-    items = {}
-    for prefix, d in (("counters", data.get("counters", {})),
-                      ("params", data.get("params", {})),
-                      ("ppa.counters", data.get("ppa", {}).get("counters", {}))):
-        for k, v in d.items():
-            items[f"{prefix}.{k}"] = v
-    return items
+    """counters / params 展开为 {显示键: 值}"""
+    return {f"{sec}.{k}": v for sec in DETAIL_SECTIONS[data["kind"]] for k, v in data.get(sec, {}).items()}
 
 
-def report(cur, base, note, title):
-    meta = cur.get("meta", {})
+def default_title(data):
+    meta = data.get("meta", {})
+    if data["kind"] == "sim":
+        return f"{meta.get('bench')}-{meta.get('args')}"
+    return "PPA" + ("（保留层次）" if meta.get("syn_flatten") is False else "")
+
+
+def warnings_of(cur, base, ppa):
+    kind, meta = cur["kind"], cur.get("meta", {})
+    warnings = []
+    if meta.get("dirty"):
+        warnings.append("工作区有未提交的修改 (`meta.dirty = true`)，数据不对应任何 commit")
+    if kind == "ppa":
+        fmax, syn_mhz = cur.get("stable", {}).get("fmax_mhz"), meta.get("syn_mhz")
+        if fmax is not None and syn_mhz and fmax < syn_mhz:
+            warnings.append(f"fmax {fmax} MHz 低于约束频率（即假定的 CPU 频率）{syn_mhz} MHz，性能数据偏乐观")
+    if ppa is not None:
+        cpu_mhz, syn_mhz = meta.get("cpu_mhz"), ppa.get("meta", {}).get("syn_mhz")
+        if cpu_mhz != syn_mhz:
+            warnings.append(f"假定的 CPU 频率 {fmt(cpu_mhz)} MHz 与 PPA 的约束频率 {fmt(syn_mhz)} MHz 不同")
+        if meta.get("commit") != ppa.get("meta", {}).get("commit"):
+            warnings.append(f"与 PPA 数据的 commit 不同：{fmt(meta.get('commit'))} / {fmt(ppa.get('meta', {}).get('commit'))}")
+    if base is not None:
+        bmeta = base.get("meta", {})
+        diff = [f"`{k}`: {fmt(bmeta.get(k))} → {fmt(meta.get(k))}"
+                for k in CONDITIONS[kind] if meta.get(k) != bmeta.get(k)]
+        if diff:
+            warnings.append("运行或综合条件与基线不同，数据不可直接比较：" + "，".join(diff))
+    return warnings
+
+
+def report(cur, base, ppa, title):
+    kind = cur["kind"]
     lines = [f"### {title}", ""]
-    commit = meta.get("commit")
+    commit = cur.get("meta", {}).get("commit")
     if base is not None:
         lines.append(f"本次 `{commit}`，基线 `{base.get('meta', {}).get('commit')}`")
     else:
         lines.append(f"本次 `{commit}`，没有可对比的基线")
     lines.append("")
 
-    warnings = []
-    if meta.get("dirty"):
-        warnings.append("工作区有未提交的修改 (`meta.dirty = true`)，数据不对应任何 commit")
-    fmax, cpu_mhz = stable_of(cur, "ppa").get("fmax_mhz"), meta.get("cpu_mhz")
-    if fmax is not None and cpu_mhz and fmax < cpu_mhz:
-        warnings.append(f"fmax {fmax} MHz 低于假定的 CPU 频率 {cpu_mhz} MHz，性能数据偏乐观")
-    if base is not None:
-        bmeta = base.get("meta", {})
-        for group, keys in (("性能", PERF_CONDITIONS), ("PPA", PPA_CONDITIONS)):
-            diff = [f"`{k}`: {fmt(bmeta.get(k))} → {fmt(meta.get(k))}" for k in keys if meta.get(k) != bmeta.get(k)]
-            if diff:
-                warnings.append(f"{group}条件与基线不同，{group}数据不可直接比较：" + "，".join(diff))
-    for w in warnings:
+    for w in warnings_of(cur, base, ppa):
         lines.append(f"> [!WARNING]\n> {w}\n")
-
-    if note:
-        lines.append("**本次迭代的预期**（commit message 中的 `Perf:` 行）")
-        lines.append("")
-        lines += [f"- {n}" for n in note]
-        lines.append("")
 
     if base is not None:
         lines += ["| 指标 | 基线 | 本次 | 变化 |", "|---|---:|---:|---:|"]
     else:
         lines += ["| 指标 | 本次 |", "|---|---:|"]
-    for section, key, label, direction in METRICS:
-        c = stable_of(cur, section).get(key)
+    for key, label, direction in METRICS[kind]:
+        c = cur.get("stable", {}).get(key)
         if base is None:
             lines.append(f"| {label} | {fmt(c)} |")
             continue
-        b = stable_of(base, section).get(key)
+        b = base.get("stable", {}).get(key)
         text, _ = change(c, b, direction)
         lines.append(f"| {label} | {fmt(b)} | {fmt(c)} | {text} |")
     lines.append("")
 
+    what = "计数器与参数" if kind == "sim" else "其余 PPA 数据"
     cur_items = flat_items(cur)
     if base is None:
         rows = [f"| `{k}` | {fmt(v)} |" for k, v in cur_items.items()]
         header = ["| 字段 | 本次 |", "|---|---:|"]
-        summary = f"全部计数器与参数（{len(rows)} 项）"
+        summary = f"全部{what}（{len(rows)} 项）"
     else:
         base_items = flat_items(base)
         rows = []
@@ -144,7 +162,7 @@ def report(cur, base, note, title):
             if significant:
                 rows.append(f"| `{k}` | {fmt(b)} | {fmt(c)} | {text} |")
         header = ["| 字段 | 基线 | 本次 | 变化 |", "|---|---:|---:|---:|"]
-        summary = f"变化的计数器与参数（{len(rows)} 项，变化小于 {THRESHOLD:.1%} 的不列出）"
+        summary = f"变化的{what}（{len(rows)} 项，变化小于 {THRESHOLD:.1%} 的不列出）"
     if rows:
         lines += [f"<details><summary>{summary}</summary>", ""] + header + rows + ["", "</details>", ""]
     return "\n".join(lines)
@@ -153,20 +171,19 @@ def report(cur, base, note, title):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cur")
-    ap.add_argument("--base", help="基线 JSON")
-    ap.add_argument("--note", help="本次迭代的预期, 每行一条")
-    ap.add_argument("--title", help="标题, 默认为 <bench>-<args>")
+    ap.add_argument("--base", help="基线 JSON, kind 与本次相同")
+    ap.add_argument("--ppa", help="同一 commit 的 PPA JSON, 仅用于检查 sim 数据的频率假设")
+    ap.add_argument("--title", help="标题, 默认 sim 为 <bench>-<args>, ppa 为 PPA")
     args = ap.parse_args()
 
     cur = load(args.cur)
     base = load(args.base) if args.base else None
-    note = []
-    if args.note:
-        with open(args.note) as f:
-            note = [l.strip() for l in f if l.strip()]
-    meta = cur.get("meta", {})
-    title = args.title or f"{meta.get('bench')}-{meta.get('args')}"
-    print(report(cur, base, note, title))
+    if base is not None and base["kind"] != cur["kind"]:
+        sys.exit(f"perf_report.py: kind 不同: {cur['kind']} / {base['kind']}")
+    ppa = load(args.ppa) if args.ppa and cur["kind"] == "sim" else None
+    if ppa is not None and ppa["kind"] != "ppa":
+        sys.exit(f"perf_report.py: {args.ppa}: kind 应为 ppa")
+    print(report(cur, base, ppa, args.title or default_title(cur)))
 
 
 if __name__ == "__main__":

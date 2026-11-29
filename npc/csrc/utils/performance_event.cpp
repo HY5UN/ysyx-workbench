@@ -7,8 +7,8 @@
 // 这里不需要为某个具体计数器写代码: 仪表盘中缺少输入的指标会自动跳过,
 // 所有计数器都会出现在末尾的完整列表中.
 //
-// 给出 PERF_JSON=<path> 时, 在仪表盘之后把全部数据写成 JSON (schema 1),
-// 格式见 npc/resource/doc/perf-interface.md. 仪表盘只供人阅读, 机器只读 JSON.
+// 给出 PERF_JSON=<path> 时, 在仪表盘之后把全部数据写成 JSON (schema 1, kind "sim";
+// PPA 由 scripts/ppa.py 另写一个 kind "ppa" 的 JSON), 格式见 npc/resource/doc/perf-interface.md. 仪表盘只供人阅读, 机器只读 JSON.
 // ==========================================
 #include <chrono>
 #include <cstdint>
@@ -152,7 +152,7 @@ void print_performance_counters()
 static const int PERF_SCHEMA = 1;
 static const auto perf_t0 = std::chrono::steady_clock::now();
 
-// 命令行参数 PERF_<KEY>=<value>, 由 make perf 传入: JSON COMMIT DIRTY BENCH ARGS CPU_MHZ DEV_MHZ
+// 命令行参数 PERF_<KEY>=<value>, 由 make perf-sim 传入: JSON COMMIT DIRTY BENCH ARGS CPU_MHZ DEV_MHZ
 static std::map<std::string, std::string> perf_args;
 static bool has_soc_delay = false;
 static uint64_t soc_delay_q16 = 0;
@@ -270,6 +270,7 @@ void perf_write_json()
   }
   f << "{\n";
   f << "  \"schema\": " << PERF_SCHEMA << ",\n";
+  f << "  \"kind\": \"sim\",\n";
   f << "  \"meta\": {\n";
   f << "    \"commit\": " << (perf_args.count("COMMIT") ? json_str(arg_or("COMMIT")) : "null") << ",\n";
   f << "    \"dirty\": " << (dirty.empty() ? "null" : (dirty == "0" || dirty == "false") ? "false" : "true") << ",\n";
