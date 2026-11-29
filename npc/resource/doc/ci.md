@@ -2,8 +2,12 @@
 
 每次 push 到 master，CI 会在 ysyxSoC 上对每个 benchmark 运行 `make perf-sim`，再运行一次 `make perf-ppa`（见 [perf-interface.md](perf-interface.md)），把得到的 JSON 各自归档到 `perf-data` 分支，并在 job summary 里分别和最近一个有同名数据的祖先 commit 对比。
 
-- workflow：`.github/workflows/perf.yml`
-- 对比脚本：`npc/scripts/perf_report.py`（本地也能用，见第 4 节）
+有两个 workflow，结果归档到同一个分支：
+
+- `.github/workflows/perf.yml`：自托管 runner（本机 WSL），运行短的 benchmark（默认 `microbench:test`）和 PPA，见第 1～6 节；
+- `.github/workflows/perf-cloud.yml`：GitHub 托管的 runner，只运行耗时长的 benchmark（默认 `microbench:train`），不做 PPA，见第 7 节。
+
+两者共用 `.github/scripts/` 中的脚本（拉取 am-kernels / nvboard、生成报告并归档）。对比脚本是 `npc/scripts/perf_report.py`（本地也能用，见第 4 节）。
 
 ## 1. 为什么用自托管 runner
 
@@ -161,7 +165,7 @@ runs/<完整 commit 哈希>/
 
 | 需求 | 做法 |
 |---|---|
-| 增加 benchmark | 修改 workflow 中 `PERF_CASES` 的默认值，如 `microbench:test coremark:` |
+| 增加 benchmark | 修改 workflow 中 `PERF_CASES` 的默认值，如 `microbench:test coremark:`。几分钟内能跑完的放在 `perf.yml`，更长的放在 `perf-cloud.yml` |
 | 看各模块面积 | 手动触发，`syn_flatten` 选 `0`，PPA 结果名为 `ppa-hier`，和展平的数据分开对比；仿真数据不受影响 |
 | 升级 am-kernels / nvboard | 修改 workflow 中的 `*_REV`（完整哈希）。am-kernels 的程序变了，cycles 也会变，这时要在 commit message 里说明 |
 | 改 ysyxSoC / yosys-sta | 在嵌入仓库里 commit，再执行 `make -C patch export-<仓库>`，最后提交主仓库。忘了 export 的话，CI 会在还原时报错 |
@@ -175,3 +179,36 @@ git -C ~/ysyx-workbench/am-kernels checkout benchmarks/microbench/src/bench.c
 ```
 
 CI 中 `make` 调用根 Makefile 的 tracer 时，tracer commit 只会留在 runner 工作区的本地分支里，不会被推送。
+
+## 7. 云端 runner（perf-cloud.yml）
+
+GitHub 托管的 runner 对公开仓库免费、不需要本机开着，但每个 job 都是全新的虚拟机，单个 job 最长 6 小时。`perf-cloud.yml` 因此只做仿真，并把准备工作拆成单独的 job：
+
+| job | 内容 | 耗时 |
+|---|---|---|
+| `soc` | 以 ysyxSoC 的 gitlink 哈希为 key，缓存仿真用到的 `ysyxSoC/build/`（`ysyxSoCFull.v`）和 `ysyxSoC/perip/`。未命中时按 `patch/` 还原 ysyxSoC（含 `make dev-init`），用 mill 生成 Verilog 后保存 | 命中时几秒；未命中时克隆 rocket-chip 并编译，约 1 小时 |
+| `sim` | 恢复上面的缓存（不需要 ysyxSoC 的 git 仓库），安装工具，对 `PERF_CASES` 逐项运行 `make perf-sim`，生成报告并归档 | 取决于 benchmark，必须在 6 小时内结束 |
+
+### 7.1 与本机对齐的环境
+
+cycles 只取决于 RTL、程序二进制和仿真器，以下几项与本机一致，云端数据就能和本地直接比较：
+
+| 依赖 | 做法 |
+|---|---|
+| 系统 | `ubuntu-24.04`，与本机相同 |
+| Verilator | oss-cad-suite 的固定 release（`OSS_CAD_SUITE_TAG`），与本机 `~/oss-cad-suite` 相同；整个目录缓存 |
+| RISC-V gcc | apt 的 `g++-riscv64-linux-gnu`（13.3），并像本机一样注释掉 `gnu/stubs.h` 中的 `stubs-ilp32.h`。gcc 版本决定 microbench 二进制，从而影响指令数 |
+| mill | 与本机相同的 1.1.6 启动脚本（校验哈希），按 `.mill-version` 下载实际版本；npc 的 Chisel 依赖按构建文件缓存 |
+| Java | `actions/setup-java` 安装 Temurin 17 |
+
+本机升级其中任何一项后，要同步修改 `perf-cloud.yml` 顶部的版本号。
+
+### 7.2 限制
+
+- **单个 benchmark 必须在 6 小时内跑完。** job 超时设为 350 分钟；perf 构建的仿真器在 330 分钟时自行超时退出（`npc/csrc/config.h` 的 `MAX_SIM_TIME_MINUTES`），日志中能看到 `[TIMEOUT]` 和最后提交的 PC。超时不写出 JSON，报告中显示为"没有产生数据"。Verilator 仿真是单线程的，云端单线程性能一般不如台式机，预计比本机慢 1.5～2 倍，第一次运行后看 `sim_seconds` 估算余量。更长的 benchmark 只能放回自托管 runner（自托管 job 上限为 5 天）。
+- **缓存 7 天没用会被清理**，总量超过 10 GB 时也会清理最旧的。之后的第一次运行 `soc` job 会冷启动，并重新下载 oss-cad-suite（约 700 MB）。
+- **只做仿真。** PPA 由 `perf.yml` 产生；报告检查假定频率时，使用 `perf-data` 中同一 commit 已归档的 `ppa.json`（通常自托管 runner 已先完成）。
+- **两个 workflow 同时归档**时，后推送的一方被拒后会变基到远端最新再重试。双方写入不同的文件，不会冲突。
+- 云端虚拟机用完即销毁，比自托管 runner 安全，但 `perf-cloud.yml` 仍只响应 `push` 和手动触发，与 `perf.yml` 保持一致。
+
+手动触发时，在 **Actions → perf-cloud → Run workflow** 中填写 `cases`。

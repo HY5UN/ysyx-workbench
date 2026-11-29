@@ -1,0 +1,249 @@
+# 在 GitHub 托管的 runner 上运行耗时长的 benchmark (默认 microbench train), 只做仿真不做 PPA
+# (PPA 由自托管 runner 上的 perf.yml 产生). 结果与 perf.yml 归档到同一个 perf-data 分支.
+# 设计与限制见 npc/resource/doc/ci.md 第 7 节
+name: perf-cloud
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "npc/**"
+      - "!npc/resource/**"
+      - "abstract-machine/**"
+      - "patch/**"
+      - "ysyxSoC"
+      - ".github/workflows/perf-cloud.yml"
+      - ".github/scripts/**"
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: "要运行的 <BENCH>:<ARGS>, 空格分隔 (每项都要在 6 小时内跑完)"
+        default: "microbench:train"
+
+permissions:
+  contents: write # 推送 perf-data 分支
+
+concurrency:
+  group: perf-cloud
+  cancel-in-progress: false
+
+env:
+  AM_KERNELS_URL: https://github.com/NJU-ProjectN/am-kernels.git
+  AM_KERNELS_REV: c4088239e2425ffcb3cccd0fd603872d6c745fbb
+  NVBOARD_URL: https://github.com/NJU-ProjectN/nvboard.git
+  NVBOARD_REV: 900991bf0fde6284bad629d2ff66777b6eaa41f9
+
+  # 工具版本与自托管 runner (本机) 保持一致, 使 cycles 等数据可以直接比较
+  OSS_CAD_SUITE_TAG: 2026-06-25 # 提供 Verilator 5.049 devel (v5.048-331-g0ebae4371)
+  MILL_LAUNCHER_VERSION: 1.1.6 # 启动脚本, 按 .mill-version 下载各项目实际使用的 mill
+  MILL_LAUNCHER_SHA256: af73fadc1fa005e43962bcd529690f448592f4e0786a90b712ac6509378a9eb2
+
+  PERF_CASES: ${{ inputs.cases || 'microbench:train' }}
+  PERF_PPA: "" # 不做 PPA
+  ARCHIVE_BRANCH: perf-data
+
+  NPC_HOME: ${{ github.workspace }}/npc
+  NEMU_HOME: ${{ github.workspace }}/nemu
+  AM_HOME: ${{ github.workspace }}/abstract-machine
+  NAVY_HOME: ${{ github.workspace }}/navy-apps
+  NVBOARD_HOME: ${{ github.workspace }}/nvboard
+  GITHUB_TOKEN: ${{ github.token }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # 生成 ysyxSoCFull.v, 以 ysyxSoC 的 gitlink 为 key 缓存. 未命中时 (gitlink 变化, 或缓存 7 天未用被清理)
+  # 需要克隆 rocket-chip 并用 mill 编译, 单独一个 job, 不占用仿真 job 的 6 小时
+  soc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      # 不用 actions/checkout: 它会对 gitlink 执行 git submodule foreach, 而本仓库的 gitlink
+      # 没有 .gitmodules, 该命令会报错
+      - name: Checkout
+        run: |
+          set -euo pipefail
+          auth=(-c "http.$GITHUB_SERVER_URL/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)")
+          git init -q
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git "${auth[@]}" fetch -q --no-tags origin "$GITHUB_SHA"
+          git checkout -q --force -B ci "$GITHUB_SHA"
+          git log -1 --format='%h %s'
+
+      - name: Cache key
+        id: key
+        run: echo "key=ysyxsoc-verilog-$(git ls-files -s ysyxSoC | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+
+      - name: Look up cache
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ysyxSoC/build
+            ysyxSoC/perip
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+
+      - name: Set up Java
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install mill
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: bash .github/scripts/install-mill.sh
+
+      - name: Generate ysyxSoC Verilog
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          want=$(git ls-files -s ysyxSoC | awk '{print $2}')
+          # ysyxSoC 的 .gitmodules 用 SSH 地址引用 rocket-chip, runner 上没有密钥
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          # apply 以补丁作者为提交者; 配置一个默认身份, 以防其他 git 操作要求
+          git config --global user.name ysyx-ci
+          git config --global user.email ysyx-ci@localhost
+          make -C patch apply-ysyxSoC # 克隆, 打补丁, 再由 make dev-init 初始化 rocket-chip
+          if [ "$(git -C ysyxSoC rev-parse HEAD)" != "$want" ]; then
+            echo "::error::按补丁还原的 ysyxSoC commit 与 gitlink 不一致, 本地是否忘了 make -C patch export-ysyxSoC?"
+            exit 1
+          fi
+          make -C ysyxSoC verilog
+
+      # 仿真只用到这两个目录, 不需要 ysyxSoC 的 git 仓库和 rocket-chip
+      - name: Save cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ysyxSoC/build
+            ysyxSoC/perip
+          key: ${{ steps.key.outputs.key }}
+
+  sim:
+    needs: soc
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350 # 上限 360; 仿真器在 330 分钟时自行超时退出 (npc/csrc/config.h)
+    steps:
+      - name: Checkout
+        run: |
+          set -euo pipefail
+          auth=(-c "http.$GITHUB_SERVER_URL/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)")
+          git init -q
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git "${auth[@]}" fetch -q --no-tags origin "$GITHUB_SHA"
+          # 检出到具名分支: 根 Makefile 的 tracer 提交完成后会切回当前分支
+          git checkout -q --force -B ci "$GITHUB_SHA"
+          # tracer 提交需要提交者身份
+          git config --global user.name ysyx-ci
+          git config --global user.email ysyx-ci@localhost
+          git log -1 --format='%h %s'
+
+      - name: Restore ysyxSoC Verilog
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ysyxSoC/build
+            ysyxSoC/perip
+          key: ${{ needs.soc.outputs.key }}
+          fail-on-cache-miss: true
+
+      - name: Install packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq g++-riscv64-linux-gnu libreadline-dev \
+            libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev
+          # Ubuntu 的 riscv64 交叉 glibc 没有 ilp32 的 stubs 头文件, AM 以 rv32 编译时找不到; 与本机相同, 注释掉该行
+          sudo sed -i 's|^# include <gnu/stubs-ilp32.h>|//&|' /usr/riscv64-linux-gnu/include/gnu/stubs.h
+          riscv64-linux-gnu-gcc --version | head -1
+
+      - name: Restore oss-cad-suite
+        id: oss-cad-suite
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/oss-cad-suite
+          key: oss-cad-suite-${{ env.OSS_CAD_SUITE_TAG }}
+
+      - name: Download oss-cad-suite
+        if: steps.oss-cad-suite.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/$OSS_CAD_SUITE_TAG/oss-cad-suite-linux-x64-${OSS_CAD_SUITE_TAG//-/}.tgz" \
+            | tar xz -C "$HOME"
+
+      # 立即保存, 不等 job 结束: 仿真失败时 actions/cache 的自动保存不会执行
+      - name: Save oss-cad-suite
+        if: steps.oss-cad-suite.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/oss-cad-suite
+          key: oss-cad-suite-${{ env.OSS_CAD_SUITE_TAG }}
+
+      - name: Set up PATH
+        run: |
+          echo "$HOME/oss-cad-suite/bin" >> "$GITHUB_PATH"
+          "$HOME/oss-cad-suite/bin/verilator" --version
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install mill
+        run: bash .github/scripts/install-mill.sh
+
+      # npc 的 Chisel 依赖与 mill 本体, 以构建文件为 key
+      - name: Restore mill cache
+        id: mill-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cache/coursier
+            ~/.cache/mill
+          key: mill-npc-${{ hashFiles('npc/build.sc', 'npc/.mill-version') }}
+
+      - name: Fetch am-kernels and nvboard
+        run: bash .github/scripts/fetch-deps.sh
+
+      - name: make perf-sim
+        working-directory: npc
+        run: |
+          failed=""
+          for c in $PERF_CASES; do
+            echo "::group::make perf-sim BENCH=${c%%:*} ARGS=${c#*:}"
+            make perf-sim BENCH="${c%%:*}" ARGS="${c#*:}" || failed="$failed sim:$c"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::失败:$failed"
+            exit 1
+          fi
+
+      - name: Save mill cache
+        if: always() && steps.mill-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cache/coursier
+            ~/.cache/mill
+          key: mill-npc-${{ hashFiles('npc/build.sc', 'npc/.mill-version') }}
+
+      - name: Report and archive
+        if: always()
+        run: bash .github/scripts/report.sh
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-cloud-${{ github.sha }}-${{ github.run_attempt }}
+          path: npc/build/perf/
+          if-no-files-found: ignore
