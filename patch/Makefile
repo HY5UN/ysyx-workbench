@@ -42,6 +42,13 @@ yosys-sta_DIR    ?= npc/tools/yosys-sta
 
 .DEFAULT_GOAL := check
 
+# 列出 BASE..HEAD 中提交者或提交时间与作者不同的 commit (amend / rebase 后常见).
+# apply 以作者作为提交者并沿用作者时间, 这些 commit 还原后哈希会变, CI 无法确认内容与 gitlink 一致
+unreproducible = git log --format='%h%x09%an%x09%ae%x09%ad%x09%cn%x09%ce%x09%cd' --date=raw $($(1)_BASE)..HEAD \
+	| awk -F'\t' '$$2 != $$5 || $$3 != $$6 || $$4 != $$7 { printf " %s", $$1 }'
+unreproducible_hint = 以下 commit 的提交者或提交时间与作者不同, 还原后哈希会变:$$bad; \
+	在 $(1) 中运行 git rebase --committer-date-is-author-date $($(1)_BASE) 修正
+
 check:
 	@$(MAKE) --no-print-directory -k $(addprefix check-,$(REPOS))
 
@@ -61,6 +68,8 @@ check-%:
 	cur=$$(git format-patch --stdout $($*_BASE)..HEAD | git patch-id --stable | cut -d' ' -f1); \
 	saved=$$(cat $(PATCH_DIR)/$*/*.patch 2>/dev/null | git patch-id --stable | cut -d' ' -f1); \
 	if [ "$$cur" != "$$saved" ]; then echo "[$*] 补丁与本地 commit 不一致, 运行 make -C patch export-$*"; ok=0; fi; \
+	bad=$$($(call unreproducible,$*)); \
+	if [ -n "$$bad" ]; then echo "[$*] $(call unreproducible_hint,$*)"; ok=0; fi; \
 	link=$$(git -C $(ROOT) ls-files -s $(call repo_dir,$*) | awk '{print $$2}'); \
 	if [ "$$link" != "$$(git rev-parse HEAD)" ]; then echo "[$*] 主仓库 gitlink 未指向当前 HEAD, 运行 make -C patch export-$*"; ok=0; fi; \
 	if [ $$ok = 1 ]; then echo "[$*] OK, $$(git rev-list --count $($*_BASE)..HEAD) 个本地 commit"; else exit 1; fi
@@ -70,6 +79,8 @@ export-%:
 	if [ -n "$$(git status --porcelain --ignore-submodules=dirty)" ]; then \
 		echo "[$*] 有未提交的修改, 请先在 $* 中 commit:"; git status --short --ignore-submodules=dirty | sed 's/^/        /'; exit 1; \
 	fi; \
+	bad=$$($(call unreproducible,$*)); \
+	if [ -n "$$bad" ]; then echo "[$*] $(call unreproducible_hint,$*)"; exit 1; fi; \
 	mkdir -p $(PATCH_DIR)/$* && rm -f $(PATCH_DIR)/$*/*.patch && \
 	git format-patch -q --no-numbered -o $(PATCH_DIR)/$* $($*_BASE)..HEAD && \
 	git -C $(ROOT) add -A $(PATCH_DIR)/$* && \

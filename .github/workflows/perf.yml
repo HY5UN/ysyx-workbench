@@ -79,19 +79,23 @@ jobs:
       - name: Prepare ysyxSoC and yosys-sta
         run: |
           set -euo pipefail
-          # <dir> <commit>: 仓库存在, HEAD 为该 commit, 且它的子模块 (ysyxSoC 的 rocket-chip) 都检出在
-          # 记录的 commit 上. 子模块内由 make dev-init 打的补丁 (未提交修改) 不影响判断
+          # <dir> <commit> [子模块...]: 仓库存在, HEAD 为该 commit, 且列出的子模块都检出在记录的 commit 上.
+          # 子模块内由 make dev-init 打的补丁 (未提交修改) 不影响判断; 未列出的子模块 (如 yosys-sta
+          # 的 iEDA 源码) 用不到, 不检查
           usable() {
-            [ -e "$1/.git" ] && [ "$(git -C "$1" rev-parse HEAD)" = "$2" ] || return 1
-            git -C "$1" ls-files -s | awk '$1 == 160000 { print $2, $4 }' | while read -r c p; do
-              [ -e "$1/$p/.git" ] && [ "$(git -C "$1/$p" rev-parse HEAD)" = "$c" ] || exit 1
+            local dir=$1 want=$2 sub c; shift 2
+            [ -e "$dir/.git" ] && [ "$(git -C "$dir" rev-parse HEAD)" = "$want" ] || return 1
+            for sub in "$@"; do
+              c=$(git -C "$dir" ls-files -s "$sub" | awk '{print $2}')
+              [ -e "$dir/$sub/.git" ] && [ "$(git -C "$dir/$sub" rev-parse HEAD)" = "$c" ] || return 1
             done
           }
-          # gitlink 指向的 commit 未变时复用, 否则按 patch/ 中的补丁重新还原 (ysyxSoC 还会执行 make dev-init)
-          for spec in ysyxSoC:ysyxSoC yosys-sta:npc/tools/yosys-sta; do
-            repo=${spec%%:*}; dir=${spec#*:}
+          # gitlink 指向的 commit 未变时复用, 否则按 patch/ 中的补丁重新还原 (ysyxSoC 还会执行 make dev-init).
+          # 格式 <仓库>:<目录>[:<需要的子模块>]
+          for spec in ysyxSoC:ysyxSoC:rocket-chip yosys-sta:npc/tools/yosys-sta; do
+            IFS=: read -r repo dir subs <<< "$spec"
             want=$(git ls-files -s "$dir" | awk '{print $2}')
-            if usable "$dir" "$want"; then
+            if usable "$dir" "$want" $subs; then
               echo "[$repo] 复用 $want"
               continue
             fi
@@ -164,7 +168,7 @@ jobs:
           if git "${auth[@]}" fetch -q --no-tags origin "+refs/heads/$ARCHIVE_BRANCH:refs/remotes/origin/$ARCHIVE_BRANCH" 2>/dev/null; then
             git worktree add -q -b ci-perf-data "$data" "origin/$ARCHIVE_BRANCH"
           else
-            echo "$ARCHIVE_BRANCH 分支不存在, 将新建"
+            echo "远端还没有 $ARCHIVE_BRANCH 分支, 本次有结果可归档时创建"
             git worktree add -q --orphan -b ci-perf-data "$data"
           fi
 
