@@ -12,6 +12,7 @@
 !AGENTS.md
 !.gitignore
 !init.sh
+!/.github/**
 /fceux-am
 /am-kernels
 /nvboard

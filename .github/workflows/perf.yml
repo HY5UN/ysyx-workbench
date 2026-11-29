@@ -1,0 +1,217 @@
+# 每次 push 到 master 时在 ysyxSoC 上运行 make perf (性能 + PPA), 结果归档到 perf-data 分支,
+# 并在 job summary 中与最近一个有数据的祖先 commit 对比.
+# runner 搭建与使用方法见 npc/resource/doc/ci.md, 数据格式见 npc/resource/doc/perf-interface.md
+name: perf
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "npc/**"
+      - "!npc/resource/**"
+      - "abstract-machine/**"
+      - "patch/**"
+      - "ysyxSoC"
+      - ".github/workflows/perf.yml"
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: "要运行的 <BENCH>:<ARGS>, 空格分隔"
+        default: "microbench:test"
+      syn_flatten:
+        description: "SYN_FLATTEN (0 = 保留层次, 额外报告各模块面积)"
+        type: choice
+        options: ["1", "0"]
+        default: "1"
+
+permissions:
+  contents: write # 推送 perf-data 分支
+
+# 只有一个 runner, 排队依次运行; 正在运行的不取消, 以免丢失数据
+concurrency:
+  group: perf
+  cancel-in-progress: false
+
+env:
+  # 测试时从上游拉取, 固定到与本地开发一致的 commit (需要完整哈希)
+  AM_KERNELS_URL: https://github.com/NJU-ProjectN/am-kernels.git
+  AM_KERNELS_REV: c4088239e2425ffcb3cccd0fd603872d6c745fbb
+  NVBOARD_URL: https://github.com/NJU-ProjectN/nvboard.git
+  NVBOARD_REV: 900991bf0fde6284bad629d2ff66777b6eaa41f9
+
+  PERF_CASES: ${{ inputs.cases || 'microbench:test' }}
+  SYN_FLATTEN: ${{ inputs.syn_flatten || '1' }}
+  ARCHIVE_BRANCH: perf-data
+
+  NPC_HOME: ${{ github.workspace }}/npc
+  NEMU_HOME: ${{ github.workspace }}/nemu
+  AM_HOME: ${{ github.workspace }}/abstract-machine
+  NAVY_HOME: ${{ github.workspace }}/navy-apps
+  NVBOARD_HOME: ${{ github.workspace }}/nvboard
+  GITHUB_TOKEN: ${{ github.token }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  perf:
+    runs-on: [self-hosted, ysyx]
+    timeout-minutes: 180 # 第一次运行需要生成 ysyxSoC 的 Verilog
+    steps:
+      # 不用 actions/checkout: 它会对 gitlink 执行 git submodule foreach, 而本仓库的 gitlink
+      # 没有 .gitmodules, 该命令会报错. 工作区在 runner 上保留, 嵌入仓库可以复用
+      - name: Checkout
+        run: |
+          set -euo pipefail
+          auth=(-c "http.$GITHUB_SERVER_URL/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)")
+          [ -d .git ] || git init -q
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git remote set-url origin "$url" 2>/dev/null || git remote add origin "$url"
+          git "${auth[@]}" fetch -q --no-tags origin "$GITHUB_SHA"
+          # 检出到具名分支: 根 Makefile 的 tracer 提交完成后会切回当前分支
+          git checkout -q --force -B ci "$GITHUB_SHA"
+          # 删除上次的构建产物 (保证从零构建) 和 am-kernels / nvboard; gitlink 目录不受影响
+          git clean -ffdxq
+          git worktree prune
+          git log -1 --format='%h %s'
+
+      - name: Prepare ysyxSoC and yosys-sta
+        run: |
+          set -euo pipefail
+          # gitlink 指向的 commit 未变时复用, 否则按 patch/ 中的补丁重新还原
+          for spec in ysyxSoC:ysyxSoC yosys-sta:npc/tools/yosys-sta; do
+            repo=${spec%%:*}; dir=${spec#*:}
+            want=$(git ls-files -s "$dir" | awk '{print $2}')
+            if [ -e "$dir/.git" ] && [ "$(git -C "$dir" rev-parse HEAD)" = "$want" ]; then
+              echo "[$repo] 复用 $want"
+              continue
+            fi
+            echo "[$repo] 还原到 $want"
+            rm -rf "$dir"
+            make -C patch apply-$repo
+            if [ "$(git -C "$dir" rev-parse HEAD)" != "$want" ]; then
+              echo "::error::[$repo] 按补丁还原的 commit 与 gitlink 不一致, 本地是否忘了 make -C patch export-$repo?"
+              exit 1
+            fi
+          done
+          # 增量生成, Scala 源码未变时跳过
+          make -C ysyxSoC verilog
+
+      - name: Link iEDA and PDK
+        run: |
+          set -euo pipefail
+          assets=${YSYX_CI_ASSETS:-$HOME/ysyx-ci}/yosys-sta
+          sta=npc/tools/yosys-sta
+          for d in bin pdk; do
+            if [ ! -e "$assets/$d" ]; then
+              echo "::error::缺少 $assets/$d, 准备方法见 npc/resource/doc/ci.md"
+              exit 1
+            fi
+            if [ -e "$sta/$d" ] && [ ! -L "$sta/$d" ]; then
+              echo "::error::$sta/$d 已存在且不是符号链接"
+              exit 1
+            fi
+            ln -sfn "$assets/$d" "$sta/$d"
+          done
+          grep -qx '/bin' "$sta/.git/info/exclude" || printf '/bin\n/pdk\n' >> "$sta/.git/info/exclude"
+          echo "iEDA: $(echo exit | "$sta/bin/iEDA" -v 2>&1 | grep -m1 'Git version' || true)"
+
+      - name: Fetch am-kernels and nvboard
+        run: |
+          set -euo pipefail
+          fetch() { # <url> <commit> <dir>
+            rm -rf "$3"
+            git init -q "$3"
+            git -C "$3" fetch -q --depth 1 "$1" "$2"
+            git -C "$3" checkout -q FETCH_HEAD
+            echo "$3: $(git -C "$3" log -1 --format='%h %s')"
+          }
+          fetch "$AM_KERNELS_URL" "$AM_KERNELS_REV" am-kernels
+          fetch "$NVBOARD_URL" "$NVBOARD_REV" nvboard
+
+      - name: make perf
+        working-directory: npc
+        run: |
+          failed=""
+          for c in $PERF_CASES; do
+            echo "::group::make perf BENCH=${c%%:*} ARGS=${c#*:}"
+            make perf BENCH="${c%%:*}" ARGS="${c#*:}" SYN_FLATTEN="$SYN_FLATTEN" || failed="$failed $c"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::make perf 失败:$failed"
+            exit 1
+          fi
+
+      - name: Report and archive
+        if: always()
+        run: |
+          set -euo pipefail
+          auth=(-c "http.$GITHUB_SERVER_URL/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)")
+          data=$RUNNER_TEMP/perf-data
+          rm -rf "$data"
+          git worktree prune
+          git branch -D ci-perf-data >/dev/null 2>&1 || true
+          if git "${auth[@]}" fetch -q --no-tags origin "+refs/heads/$ARCHIVE_BRANCH:refs/remotes/origin/$ARCHIVE_BRANCH" 2>/dev/null; then
+            git worktree add -q -b ci-perf-data "$data" "origin/$ARCHIVE_BRANCH"
+          else
+            echo "$ARCHIVE_BRANCH 分支不存在, 将新建"
+            git worktree add -q --orphan -b ci-perf-data "$data"
+          fi
+
+          # commit message 中以 "Perf:" 开头的行是本次迭代的性能预期
+          note=$RUNNER_TEMP/perf-note.txt
+          git log -1 --format=%B "$GITHUB_SHA" | sed -n 's/^Perf:[[:space:]]*//p' > "$note"
+
+          archived=0
+          for f in npc/build/perf/*.json; do
+            [ -e "$f" ] || continue
+            name=$(basename "$f" .json)
+            case $name in
+              *.failed)
+                echo "### ${name%.failed} 失败" >> "$GITHUB_STEP_SUMMARY"
+                echo "数据见 artifact 中的 $name.json" >> "$GITHUB_STEP_SUMMARY"
+                continue ;;
+            esac
+            # 基线: 沿第一父提交向上找最近一个有同名数据的 commit
+            base=()
+            for c in $(git rev-list --first-parent --skip=1 --max-count=200 "$GITHUB_SHA"); do
+              if [ -f "$data/runs/$c/$name.json" ]; then base=(--base "$data/runs/$c/$name.json"); break; fi
+            done
+            python3 npc/scripts/perf_report.py "$f" "${base[@]}" --note "$note" --title "$name" >> "$GITHUB_STEP_SUMMARY"
+
+            if python3 -c 'import json, sys; sys.exit(not json.load(open(sys.argv[1]))["meta"].get("dirty"))' "$f"; then
+              echo "::warning::$name: meta.dirty = true, 不归档"
+              continue
+            fi
+            mkdir -p "$data/runs/$GITHUB_SHA"
+            cp "$f" "$data/runs/$GITHUB_SHA/"
+            archived=1
+          done
+
+          # 只归档 master 上的结果; 同一 commit 重新运行时覆盖
+          if [ $archived = 1 ] && [ "$GITHUB_REF" = refs/heads/master ]; then
+            git log -1 --format='%H%n%ad%n%n%B' "$GITHUB_SHA" > "$data/runs/$GITHUB_SHA/commit.txt"
+            git -C "$data" add runs
+            if ! git -C "$data" diff --cached --quiet; then
+              git -C "$data" -c user.name=ysyx-ci -c user.email=ysyx-ci@localhost \
+                commit -q -m "perf: $(git log -1 --format='%h %s' "$GITHUB_SHA")"
+              git -C "$data" "${auth[@]}" push -q origin "HEAD:refs/heads/$ARCHIVE_BRANCH"
+              echo "已归档到 $ARCHIVE_BRANCH:runs/$GITHUB_SHA/"
+            fi
+          fi
+          git worktree remove --force "$data"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            npc/build/perf/
+            npc/tools/yosys-sta/result/*/synth_stat.txt
+            npc/tools/yosys-sta/result/*/*.rpt
+            npc/tools/yosys-sta/result/*/*.pwr
+            npc/tools/yosys-sta/result/*/*.log
+          if-no-files-found: ignore

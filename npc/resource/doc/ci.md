@@ -1,0 +1,171 @@
+# 性能 CI
+
+每次 push 到 master，CI 会在 ysyxSoC 上运行 `make perf`（性能 + PPA，见 [perf-interface.md](perf-interface.md)），把 JSON 归档到 `perf-data` 分支，并在 job summary 里和最近一个有数据的祖先 commit 对比。
+
+- workflow：`.github/workflows/perf.yml`
+- 对比脚本：`npc/scripts/perf_report.py`（本地也能用，见第 4 节）
+
+## 1. 为什么用自托管 runner
+
+GitHub 提供的 runner 上没有 iEDA、PDK、Verilator 5、oss-cad-suite 和 RISC-V 工具链，每次都从头安装太慢。ysyxSoC 的 Verilog 还需要用 mill 编译 rocket-chip 才能生成。所以 CI 跑在本机（WSL）上：
+
+- 用的是本机已经装好的工具；
+- 工作区在 runner 目录里保留，ysyxSoC 和 yosys-sta 只有 gitlink 变化时才重新还原；
+- npc、AM、am-kernels 每次都从零构建，保证结果只取决于 commit。
+
+一次运行的流程：
+
+1. 检出 commit，清除上次的构建产物；
+2. 按 `patch/` 还原 ysyxSoC 和 yosys-sta（gitlink 没变时复用），增量生成 `ysyxSoCFull.v`；
+3. 把 runner 上固定目录中的 `bin/`（iEDA）和 `pdk/` 链接进 yosys-sta；
+4. 从上游拉取固定 commit 的 am-kernels 和 nvboard；
+5. 对 `PERF_CASES` 中的每一项运行 `make perf`；
+6. 生成对比报告，归档到 `perf-data`，上传 artifact。
+
+## 2. 一次性搭建
+
+以下命令都在 WSL 里执行。
+
+### 2.1 准备 iEDA 和 PDK
+
+这两样不在任何仓库里。复制一份给 CI 专用，这样本地更换 iEDA 不会悄悄影响 CI 的数据：
+
+```bash
+mkdir -p ~/ysyx-ci/yosys-sta
+cp -a ~/ysyx-workbench/npc/tools/yosys-sta/bin ~/ysyx-workbench/npc/tools/yosys-sta/pdk ~/ysyx-ci/yosys-sta/
+```
+
+如果想换一个位置，在 runner 的 `.env` 里设置 `YSYX_CI_ASSETS=<目录>`（见 2.3）。以后更换 iEDA 时，替换 `~/ysyx-ci/yosys-sta/bin/iEDA` 即可。STA 会自动重跑；新的 `ieda_version` 和基线不同，报告里会提示 PPA 数据不可比较。
+
+### 2.2 注册 runner
+
+1. 在 GitHub 仓库页面打开 **Settings → Actions → Runners → New self-hosted runner**，选 **Linux / x64**。页面上会给出下载和配置命令，其中的 token 一小时内有效。
+2. 按页面上的命令下载并解压到 `~/actions-runner`，然后执行配置。配置时的 PATH 会被记进 runner 目录下的 `.path`。WSL 的 PATH 里混有大量 Windows 路径（`/mnt/c/...`），所以这里显式给出一个只含 Linux 工具的 PATH：
+
+   ```bash
+   cd ~/actions-runner
+   PATH=$HOME/.local/bin:$HOME/oss-cad-suite/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+     ./config.sh --url https://github.com/<用户名>/ysyx-workbench --token <页面上的 token> --labels ysyx --name wsl --unattended
+   ```
+
+   workflow 里写的是 `runs-on: [self-hosted, ysyx]`，所以标签 `ysyx` 必须加上。
+
+### 2.3 检查环境
+
+runner 运行 job 时**不会**读取 `~/.bashrc`，它只用 `~/actions-runner/.path` 里的 PATH 和 `.env` 里的环境变量。打开这两个文件确认一下：
+
+- `.path` 中能找到 `verilator`、`yosys`、`mill`、`java`、`riscv64-linux-gnu-gcc`、`python`；
+- 需要额外的变量时，按 `KEY=VALUE` 一行一个写进 `.env`，比如 `YSYX_CI_ASSETS=/home/<用户>/ysyx-ci`。
+
+`NPC_HOME`、`AM_HOME` 等变量由 workflow 设置，指向 runner 的工作区，不需要写进去。
+
+### 2.4 启动 runner
+
+两种方式任选一种：
+
+```bash
+./run.sh                                  # 前台运行，适合先试一次，Ctrl-C 停止
+```
+
+```bash
+sudo ./svc.sh install $USER && sudo ./svc.sh start   # 注册为 systemd 服务（/etc/wsl.conf 已开启 systemd）
+```
+
+在 **Settings → Actions → Runners** 里看到 runner 状态为 Idle 就说明连上了。
+
+**WSL 没有运行时 runner 是离线的。** 这时 push 触发的 job 会排队等待，最多等 24 小时，runner 上线后会自动开始。
+
+### 2.5 安全
+
+自托管 runner 会在本机执行仓库里的代码，而本仓库是公开的。`perf.yml` 只响应 `push` 和手动触发（`workflow_dispatch`），这两种都需要仓库写权限。
+
+但这还不够。对于 `pull_request` 事件，GitHub 运行的是 **PR 里的** workflow 文件。任何人都可以 fork 仓库，加一个 `on: pull_request`、`runs-on: self-hosted` 的 workflow，再提交 PR，在你的机器上执行命令。因此必须做到：
+
+- 在 **Settings → Actions → General → Approval for running fork pull request workflows from contributors** 中选择 **Require approval for all external contributors**。这样外部 PR 的 workflow 必须经你批准才会运行。
+- 不批准任何改动了 `.github/` 的外部 PR 运行 workflow。
+- 自己的 `perf.yml` 永远不加 `pull_request` 触发。
+
+如果不需要公开仓库，改成私有仓库是最彻底的办法。
+
+## 3. 第一次运行
+
+1. 提交 `.github/workflows/perf.yml`、`npc/scripts/perf_report.py` 和 `.gitignore` 的改动，然后 push。也可以在 **Actions → perf → Run workflow** 手动触发。
+2. 第一次运行最慢：
+   - 克隆 ysyxSoC 和 rocket-chip（包括子模块）；
+   - 用 mill 编译 rocket-chip，生成 `ysyxSoCFull.v`，耗时几十分钟。
+
+   之后 ysyxSoC 的 gitlink 不变，这一步就会被跳过，整个 job 大约是"编译 npc + Verilator + 仿真 + 综合 + STA"的时间。
+3. 遇到失败时，先看是哪一步失败，再看最后一步上传的 artifact：
+   - `npc/build/perf/` 下的 JSON（包括 `.failed.json`）；
+   - yosys-sta 的报告和日志。
+
+## 4. 使用结果
+
+### 4.1 job summary
+
+每个 run 的 Summary 页面会给出以下内容：
+
+- 冻结指标（`stable` 和 `ppa.stable`）的基线值、本次值和相对变化。变化超过 0.1% 时用 🟢 / 🔴 标出变好还是变差。
+- 折叠起来的变化列表：`counters`、`params`、`ppa.counters` 中变化了的项。
+- 警告，以下情况都会出现：
+  - 运行或综合条件与基线不同（频率、PDK、工具版本、是否展平等）；
+  - `fmax` 低于假定的 CPU 频率；
+  - 工作区不干净。
+
+**基线**是沿第一父提交往上，最近一个在 `perf-data` 里有同名数据的 commit。所以中间有 commit 没触发 CI（比如只改了文档），也不影响对比。
+
+### 4.2 写下每次迭代的预期
+
+在 commit message 里加以 `Perf:` 开头的行，写下这次改动预期的效果和原因。CI 会把这些行放在对比表上方，方便和实际结果对照：
+
+```
+ICache 改为 2 路组相联
+
+Perf: icache_misses 下降约 30%, IPC +5% (冲突缺失减少)
+Perf: 面积 +8% (多一组 tag 和 PLRU 状态)
+```
+
+实际结果和预期不符时，就是需要解释或继续排查的地方。
+
+### 4.3 归档数据
+
+`perf-data` 是一个孤儿分支（和 master 没有共同历史），目录结构如下：
+
+```
+runs/<完整 commit 哈希>/
+  <BENCH>-<ARGS>.json      make perf 的输出, 格式见 perf-interface.md
+  commit.txt               commit 哈希、时间和完整 commit message
+```
+
+- 只归档 master 上 `meta.dirty = false` 的结果；同一个 commit 重新运行会覆盖。
+- 在本地读取数据：
+
+  ```bash
+  git fetch origin perf-data
+  git show origin/perf-data:runs/<commit>/microbench-test.json
+  ```
+
+- 本地对比任意两份数据：
+
+  ```bash
+  python3 npc/scripts/perf_report.py <本次.json> --base <基线.json>
+  ```
+
+## 5. 常见修改
+
+| 需求 | 做法 |
+|---|---|
+| 增加 benchmark | 修改 workflow 中 `PERF_CASES` 的默认值，如 `microbench:test coremark:` |
+| 看各模块面积 | 手动触发，`syn_flatten` 选 `0`，结果名带 `-hier`，和展平的数据分开对比 |
+| 升级 am-kernels / nvboard | 修改 workflow 中的 `*_REV`（完整哈希）。am-kernels 的程序变了，cycles 也会变，这时要在 commit message 里说明 |
+| 改 ysyxSoC / yosys-sta | 在嵌入仓库里 commit，再执行 `make -C patch export-<仓库>`，最后提交主仓库。忘了 export 的话，CI 会在还原时报错 |
+
+## 6. 本地与 CI 的差异
+
+CI 使用上游原版的 am-kernels。本地的 `am-kernels/benchmarks/microbench/src/bench.c` 有改动：默认参数不同，结尾多一行 `printf`。所以本地 `make perf` 的指令数和周期数会和 CI 有少量差别。要让两边一致，可以恢复本地文件：
+
+```bash
+git -C ~/ysyx-workbench/am-kernels checkout benchmarks/microbench/src/bench.c
+```
+
+CI 中 `make` 调用根 Makefile 的 tracer 时，tracer commit 只会留在 runner 工作区的本地分支里，不会被推送。
