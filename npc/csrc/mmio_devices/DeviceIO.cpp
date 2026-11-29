@@ -1,6 +1,7 @@
 #include<vector>
 #include "include/difftest.h"
 #include "include/common.h"
+#include "include/CPU.h"
 
 struct Device
 {
@@ -30,8 +31,10 @@ bool handle_mmio_write(int addr, int data, char wmask)
                 return true;
             }
             else{
+                // 在 DPI 回调中, 不能直接退出: 记录原因, 当前周期结束后停止仿真
                 printf("Error: Write to MMIO address 0x%08x with no write handler\n", addr);
-                exit(1);
+                cpu->stop(SimResult::Error);
+                return true;
             }
         }
     }
@@ -51,7 +54,9 @@ bool handle_mmio_read(int addr, int &data)
             }
             else{
                 printf("Error: Read from MMIO address 0x%08x with no read handler\n", addr);
-                exit(1);
+                cpu->stop(SimResult::Error);
+                data = 0;
+                return true;
             }
         }
     }

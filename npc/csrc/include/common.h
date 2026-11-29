@@ -51,8 +51,8 @@ void init_timer();
 // performance event
 void print_performance_counters();
 bool perf_parse_arg(const std::string &arg); // PERF_<KEY>=<value>, +soc_delay_q16=
-void perf_set_result(bool good_trap);
-void perf_write_json(); // 仅在给出 PERF_JSON=<path> 时写出
+// 仅在给出 PERF_JSON=<path> 且 ebreak 报告了计数器时写出; result 写入 meta.result
+void perf_write_json(const char *result);
 
 void run_cache_dse();
 void run_cache_single();

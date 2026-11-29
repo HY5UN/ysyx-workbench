@@ -52,4 +52,7 @@
 #undef USE_NVBOARD
 #undef RUN_CACHESIM
 #undef RUN_BRANCHSIM
+
+#undef MAX_SIM_TIME_MINUTES
+#define MAX_SIM_TIME_MINUTES 330
 #endif

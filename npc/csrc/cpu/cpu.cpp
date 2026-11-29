@@ -109,21 +109,70 @@ void CPU::reset(int n)
 #endif
 }
 
-bool CPU::execute(uint64_t steps)
+const char *sim_result_name(SimResult r)
 {
-    for (; steps > 0 && !contextp->gotFinish() && !dpic_ebreak_triggered; steps--)
+    switch (r)
     {
-        if (!execute_once())
-        {
-            printf("CPU execution failed at PC = 0x%08x\n", pc);
-
-            return false;
-        }
+    case SimResult::Running: return "running";
+    case SimResult::GoodTrap: return "good_trap";
+    case SimResult::BadTrap: return "bad_trap";
+    case SimResult::Timeout: return "timeout";
+    case SimResult::Hang: return "hang";
+    case SimResult::DifftestMismatch: return "difftest_mismatch";
+    case SimResult::Finish: return "finish";
+    case SimResult::Error: return "error";
+    case SimResult::Quit: return "quit";
     }
-    return true;
+    return "unknown";
 }
 
-bool CPU::execute_once()
+void CPU::stop(SimResult r)
+{
+    if (result == SimResult::Running)
+        result = r;
+}
+
+void CPU::close_traces()
+{
+    fst_close();
+#ifdef RECORD_PCTRACE
+    if (pctrace_write_close())
+    {
+        printf("pctrace_write_close success\n");
+    }
+    else
+    {
+        printf("pctrace_write_close failed\n");
+    }
+#endif
+#ifdef RECORD_BRTRACE
+    if (branchtrace_write_close())
+    {
+        printf("branchtrace_write_close success\n");
+    }
+    else
+    {
+        printf("branchtrace_write_close failed\n");
+    }
+#endif
+}
+
+void CPU::execute(uint64_t steps)
+{
+    if (result != SimResult::Running)
+    {
+        printf("Program has ended (%s).\n", sim_result_name(result));
+        return;
+    }
+    for (; steps > 0 && result == SimResult::Running; steps--)
+    {
+        execute_once();
+        if (contextp->gotFinish())
+            stop(SimResult::Finish);
+    }
+}
+
+void CPU::execute_once()
 {
 
     top->clock = 0;
@@ -156,8 +205,8 @@ bool CPU::execute_once()
             printf(">>> [TIMEOUT] 仿真已运行 %ld 分钟，达到最大允许时长！\n", elapsed_mins);
             printf(">>> 强制停机！(最近提交 PC = 0x%08x)\n", pc);
             printf("======================================================\n");
-            fst_close();
-            exit(1); 
+            stop(SimResult::Timeout);
+            return;
         }
 
         // 2. 处理 5 秒打印一次平均频率逻辑
@@ -188,20 +237,19 @@ bool CPU::execute_once()
             printf(">>> 最近提交: PC = 0x%08x  Tag = 0x%02x  inst = 0x%08x  周期 = %lld\n",
                    pc, pc_tag, inst, last_commit_cycle);
         printf("======================================================\n");
-        fst_close();
-        return false;
+        stop(SimResult::Hang);
+        return;
     }
 
-    if (dpic_ebreak_triggered)
+    if (dpic_ebreak_triggered && result == SimResult::Running)
     {
 
 #ifdef ENABLE_DIFFTEST
         difftest->in_mismatch = false;
 #endif
-        fst_close();
-        good_trap = dut_CPU_state.gpr[10] == 0;
-        perf_set_result(good_trap);
-        if (good_trap)
+        bool good = dut_CPU_state.gpr[10] == 0;
+        stop(good ? SimResult::GoodTrap : SimResult::BadTrap);
+        if (good)
         {
             printf(">>> HIT GOOD TRAP!\n");
         }
@@ -211,26 +259,6 @@ bool CPU::execute_once()
             printf(">>> HIT BAD TRAP! x10 = 0x%08x\n", dut_CPU_state.gpr[10]);
         }
         printf(">>> pc= 0x%08x  总周期=%llu  总指令=%llu    ipc=%.4f\n", ebreak_pc, cycle_count, inst_count, (float)inst_count / cycle_count);
-#ifdef RECORD_PCTRACE
-        if (pctrace_write_close())
-        {
-            printf("pctrace_write_close success\n");
-        }
-        else
-        {
-            printf("pctrace_write_close failed\n");
-        }
-#endif
-#ifdef RECORD_BRTRACE
-        if (branchtrace_write_close())
-        {
-            printf("branchtrace_write_close success\n");
-        }
-        else
-        {
-            printf("branchtrace_write_close failed\n");
-        }
-#endif
     }
     if (dpic_inst_finish_flag)
     {
@@ -268,29 +296,28 @@ bool CPU::execute_once()
 #endif
 
 #ifdef ENABLE_DIFFTEST
+        // 发现不一致后再执行 STEPS_AFTER_MISMATCH 条指令, 便于在波形中观察
         if (difftest->in_mismatch)
         {
             if (difftest->steps_after_mismatch-- > 0)
             {
-                return true;
+                return;
             }
-            fst_close();
-            return false;
+            stop(SimResult::DifftestMismatch);
+            return;
         }
         if (!difftest->step())
         {
             difftest->in_mismatch = true;
             if (difftest->steps_after_mismatch > 0)
             {
-                return true;
+                return;
             }
-            fst_close();
-            return false;
+            stop(SimResult::DifftestMismatch);
+            return;
         }
 #endif
     }
-
-    return true;
 }
 
 void dpic_ebreak(int pc)

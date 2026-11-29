@@ -33,14 +33,11 @@ static char *rl_gets()
 static int cmd_c(char *args)
 {
   cpu->execute(-1);
-  print_performance_counters();
-  perf_write_json();
   return 0;
 }
 
 static int cmd_q(char *args)
 {
-  fst_close();
   return -1;
 }
 
@@ -198,11 +195,14 @@ void display_config()
   }
 }
 
-// 退出码: 只有 good trap 为 0; bad trap / difftest 不一致 / 卡死 / 未执行到 ebreak 均为 1
-// (超时与访存越界等致命错误在发生处直接 exit(1))
-static int exit_code()
+static int sim_exit()
 {
-  return cpu->good_trap ? 0 : 1;
+  cpu->stop(SimResult::Quit); // 仍在运行时记为用户退出, 已结束时不改变原因
+  cpu->close_traces();
+  print_performance_counters();
+  perf_write_json(sim_result_name(cpu->result)); // 仅在 ebreak 报告了计数器时写出
+  printf(">>> 仿真结束: %s\n", sim_result_name(cpu->result));
+  return cpu->result == SimResult::GoodTrap ? 0 : 1;
 }
 
 int sdb_mainloop(int argc, char **argv)
@@ -216,7 +216,7 @@ int sdb_mainloop(int argc, char **argv)
 
 #ifndef ENABLE_SDB
   cmd_c(NULL);
-  return exit_code();
+  return sim_exit();
 #endif
 
   for (char *str; (str = rl_gets()) != NULL;)
@@ -246,7 +246,7 @@ int sdb_mainloop(int argc, char **argv)
       {
         if (cmd_table[i].handler(args) < 0)
         {
-          return exit_code();
+          return sim_exit();
         }
         break;
       }
@@ -257,5 +257,5 @@ int sdb_mainloop(int argc, char **argv)
       printf("Unknown command '%s'\n", cmd);
     }
   }
-  return exit_code();
+  return sim_exit();
 }

@@ -152,7 +152,7 @@ PPA 数据：
 | `bench` / `args` | 程序名与 mainargs | `make perf-sim` |
 | `cpu_mhz` / `dev_mhz` | 假定的 CPU 频率与设备频率 | `make perf-sim` |
 | `soc_delay_r` | 实际使用的访存延迟系数 | 仿真器 |
-| `result` | `good_trap` / `bad_trap`（超时时不写出 JSON） | 仿真器 |
+| `result` | `good_trap` / `bad_trap`（超时、卡死等其他结束方式不会报告计数器，不写出 JSON） | 仿真器 |
 | `sim_seconds` | 仿真耗时（墙钟时间） | 仿真器 |
 
 仅 ppa：

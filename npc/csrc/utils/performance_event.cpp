@@ -156,7 +156,6 @@ static const auto perf_t0 = std::chrono::steady_clock::now();
 static std::map<std::string, std::string> perf_args;
 static bool has_soc_delay = false;
 static uint64_t soc_delay_q16 = 0;
-static const char *perf_result = nullptr;
 
 bool perf_parse_arg(const std::string &arg)
 {
@@ -178,8 +177,6 @@ bool perf_parse_arg(const std::string &arg)
   }
   return false;
 }
-
-void perf_set_result(bool good_trap) { perf_result = good_trap ? "good_trap" : "bad_trap"; }
 
 static std::string arg_or(const char *key, const std::string &dflt = "")
 {
@@ -243,7 +240,8 @@ static void json_map(std::ostream &f, const char *name, const std::map<std::stri
   f << (m.empty() ? "}" : "\n  }") << (last ? "\n" : ",\n");
 }
 
-void perf_write_json()
+// 计数器只在 ebreak 时由 RTL 报告, 因此超时 / 卡死等结束方式不会写出 JSON
+void perf_write_json(const char *result)
 {
   std::string path = arg_or("JSON");
   if (path.empty())
@@ -279,7 +277,7 @@ void perf_write_json()
   f << "    \"cpu_mhz\": " << cpu_mhz_s << ",\n";
   f << "    \"dev_mhz\": " << dev_mhz_s << ",\n";
   f << "    \"soc_delay_r\": " << (has_soc_delay ? json_num(soc_delay_q16 / 65536.0, 4) : "null") << ",\n";
-  f << "    \"result\": " << (perf_result ? json_str(perf_result) : "null") << ",\n";
+  f << "    \"result\": " << (result ? json_str(result) : "null") << ",\n";
   f << "    \"sim_seconds\": " << json_num(sim_seconds, 3) << "\n";
   f << "  },\n";
   f << "  \"stable\": {\n";
