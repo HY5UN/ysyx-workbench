@@ -1,0 +1,7 @@
+d18ac40b6ebc3673f50bca8502f9fcab4d393f7a
+Mon Nov 30 16:11:15 2026 +0800
+
+解除面积限制测试
+
+Perf: icache足够大，几乎不会缺失，但尚无dcache，访存仍会阻塞流水线
+
