@@ -11,9 +11,9 @@ import chisel3.util.isPow2
   * (见 npc/resource/doc/perf-interface.md).
   */
 case class ICacheParams(
-  bytes:      Int = 128, 
+  bytes:      Int = 32, 
   blockBytes: Int = 16,
-  ways:       Int = 2) {
+  ways:       Int = 1) {
   require(blockBytes >= 4 && isPow2(blockBytes), "blockBytes must be a power of 2 and at least 4")
   require(isPow2(ways), "PLRU 实现要求 ways 为 2 的幂")
   require(bytes % (blockBytes * ways) == 0, "bytes must be a multiple of blockBytes * ways")
