@@ -1,0 +1,7 @@
+f6ff3dd74a29aa63e9d9bc4909b8a9d7bad71c23
+Mon Nov 30 18:17:53 2026 +0800
+
+修复ifu flush寄存器bug
+
+Perf: icache命中率回到95左右
+

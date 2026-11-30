@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "kind": "ppa",
+  "meta": {
+    "commit": "f6ff3dd7",
+    "dirty": false,
+    "syn_mhz": 500,
+    "pdk": "nangate45",
+    "power_toggle": 0.1,
+    "syn_flatten": true,
+    "yosys_version": "0.66+154",
+    "ieda_version": "v0.1.0-964-g65c39fd28aa0dc0cdd56325df07f6e440069061b"
+  },
+  "stable": {
+    "area_um2": 23034.802,
+    "seq_area_um2": 13439.384,
+    "fmax_mhz": 1068.435,
+    "wns_ns": 1.064,
+    "tns_ns": 0.0,
+    "power_mw": 7.902
+  },
+  "counters": {
+    "cells": 10796,
+    "critical_endpoint": "_ifu_io_out_bits_pc_10__reg_p:D",
+    "whs_ns": 0.078,
+    "power_internal_mw": 7.551,
+    "power_switch_mw": 0.0,
+    "power_leakage_mw": 0.3507
+  }
+}
