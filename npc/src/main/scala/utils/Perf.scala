@@ -19,7 +19,7 @@ import scala.collection.mutable.ListBuffer
   *  - 不能在 when 块内调用, 条件直接写在参数里
   *  - 计数器只在性能计数窗口内累加; 窗口和保留计数器 cycles 由 collect 生成,
   *    instrs (提交指令数) 必须由某个模块声明
-  *  - 一个计数的语义改变时改用新名字, 见 npc/resource/doc/perf-interface.md
+  *  - 一个计数的语义改变时改用新名字, 不复用旧名字
   *  - 参数与计数器的名字空间相互独立, 参数名同样不随 Scala 字段名变化
   *
   * ENABLE_DPIC=0 (综合 / iverilog) 时所有调用为空操作, 不产生任何硬件.

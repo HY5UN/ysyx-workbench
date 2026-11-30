@@ -1,7 +1,6 @@
 # 每次 push 到 master 时在自托管 runner 上运行 make perf-sim (默认 microbench test) 与 make perf-ppa,
 # 结果归档到 perf-data 分支, 并在 job summary 中与最近一个有数据的祖先 commit 对比.
 # 耗时长的 benchmark 在 GitHub 托管的 runner 上运行, 见 perf-cloud.yml.
-# runner 搭建与使用方法见 npc/resource/doc/ci.md, 数据格式见 npc/resource/doc/perf-interface.md
 name: perf
 
 on:
@@ -120,7 +119,7 @@ jobs:
           sta=npc/tools/yosys-sta
           for d in bin pdk; do
             if [ ! -e "$assets/$d" ]; then
-              echo "::error::缺少 $assets/$d, 准备方法见 npc/resource/doc/ci.md"
+              echo "::error::缺少 $assets/$d (iEDA 与 PDK 的副本)"
               exit 1
             fi
             if [ -e "$sta/$d" ] && [ ! -L "$sta/$d" ]; then

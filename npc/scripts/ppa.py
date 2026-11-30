@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从 yosys-sta 的结果目录提取 PPA 数据 (格式见 npc/resource/doc/perf-interface.md).
+"""从 yosys-sta 的结果目录提取 PPA 数据.
 
     ppa.py <result_dir>                                  # 打印 PPA JSON
     ppa.py <result_dir> -o <json> --commit C --dirty D   # make perf-ppa 的用法

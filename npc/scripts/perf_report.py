@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""把一份性能或 PPA 数据与基线对比, 输出 Markdown (格式见 npc/resource/doc/perf-interface.md).
+"""把一份性能或 PPA 数据与基线对比, 输出 Markdown.
 
     perf_report.py <cur.json>                      # 只列出本次结果
     perf_report.py <cur.json> --base <base.json>   # 与基线对比 (两者 kind 必须相同)

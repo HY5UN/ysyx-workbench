@@ -8,7 +8,7 @@
 // 所有计数器都会出现在末尾的完整列表中.
 //
 // 给出 PERF_JSON=<path> 时, 在仪表盘之后把全部数据写成 JSON (schema 1, kind "sim";
-// PPA 由 scripts/ppa.py 另写一个 kind "ppa" 的 JSON), 格式见 npc/resource/doc/perf-interface.md. 仪表盘只供人阅读, 机器只读 JSON.
+// PPA 由 scripts/ppa.py 另写一个 kind "ppa" 的 JSON). 仪表盘只供人阅读, 机器只读 JSON.
 // ==========================================
 #include <chrono>
 #include <cstdint>

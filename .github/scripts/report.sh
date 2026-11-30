@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 生成 job summary, 并把本次结果归档到 $ARCHIVE_BRANCH 分支 (格式见 npc/resource/doc/ci.md).
+# 生成 job summary, 并把本次结果归档到 $ARCHIVE_BRANCH 分支的 runs/<commit>/.
 # 由 .github/workflows/perf.yml 与 perf-cloud.yml 在仓库根目录调用, 即使前面的步骤失败也要运行.
 #
 # 环境变量:

@@ -1,5 +1,5 @@
 # 在 GitHub 托管的 runner 上运行耗时长的 benchmark (默认 microbench train) 与 PPA,
-# 结果与 perf.yml 归档到同一个 perf-data 分支. 设计与限制见 npc/resource/doc/ci.md 第 7 节
+# 结果与 perf.yml 归档到同一个 perf-data 分支.
 name: perf-cloud
 
 on:
@@ -42,7 +42,7 @@ env:
   OSS_CAD_SUITE_TAG: 2026-06-25 # 提供 Verilator 5.049 devel (v5.048-331-g0ebae4371)
   MILL_LAUNCHER_VERSION: 1.1.6 # 启动脚本, 按 .mill-version 下载各项目实际使用的 mill
   MILL_LAUNCHER_SHA256: af73fadc1fa005e43962bcd529690f448592f4e0786a90b712ac6509378a9eb2
-  # iEDA 与 nangate45, 本机 ~/ysyx-ci/yosys-sta 的副本, 上传为本仓库 Release 的附件 (更换方法见 ci.md 7.3)
+  # iEDA 与 nangate45, 本机 ~/ysyx-ci/yosys-sta 的副本, 上传为本仓库 pre-release 的附件
   CI_ASSETS_URL: https://github.com/HY5UN/ysyx-workbench/releases/download/ci-assets-ieda-g65c39fd/ieda-g65c39fd-nangate45.tar.zst
   CI_ASSETS_SHA256: efac41b9e19ffcbf51c72cd11fd74de31a8f0d3baa7cdea205062271fa544b01
 

@@ -217,7 +217,7 @@ mi-soc:
 
 
 # ==============================================================================
-# 性能评估 (接口见 resource/doc/perf-interface.md)
+# 性能评估
 #   make perf-sim [BENCH=microbench] [ARGS=test] [PERF_CPU_MHZ=500]
 #     在 ysyxSoC 上运行程序, 写出 build/perf/sim-<BENCH>-<ARGS>.json
 #   make perf-ppa [PERF_CPU_MHZ=500] [SYN_FLATTEN=1]

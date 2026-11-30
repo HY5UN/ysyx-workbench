@@ -7,8 +7,7 @@ import chisel3.util.isPow2
   * 所有可调参数集中在这里定义, 默认值即当前设计点; 设计空间探索时在 Elaborate 中
   * 构造另一组 CoreParams 即可. 参数的合法性检查写在对应的 case class 中.
   *
-  * 需要写入性能数据的参数, 由使用它的模块通过 Perf.param 报告
-  * (见 npc/resource/doc/perf-interface.md).
+  * 需要写入性能数据的参数, 由使用它的模块通过 Perf.param 报告.
   */
 case class ICacheParams(
   bytes:      Int = 32, 
