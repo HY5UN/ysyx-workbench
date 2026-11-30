@@ -66,4 +66,8 @@ class AXI4Arbiter extends Module {
   io.m.aw <> io.sLSU.aw
   io.m.w  <> io.sLSU.w
   io.m.b  <> io.sLSU.b
+
+  // 性能计数: 读请求因读通道被另一方占用 (含切换的一拍) 而等待的周期数
+  Perf.acc("dbg_arb_ifu_wait", state === State.sLSU && io.sIFU.ar.valid)
+  Perf.acc("dbg_arb_lsu_wait", state === State.sIFU && io.sLSU.ar.valid)
 }

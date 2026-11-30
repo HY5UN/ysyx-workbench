@@ -33,56 +33,9 @@ make perf BENCH=... ARGS=...                                  # 依次执行以�
   - `perf-ppa`：综合 / STA 失败或 `stable` 任一字段解析失败时不写出文件。
   - `fmax_mhz < PERF_CPU_MHZ` 只警告（性能数据偏乐观）。
 
-## 3. 数据格式（schema 1）
+## 3. 数据格式
 
-两种 JSON 以 `kind`（`"sim"` / `"ppa"`）区分，共用 `schema`。
-
-| 层 | 约定 |
-|---|---|
-| `meta` | 身份与运行 / 综合条件，字段固定 |
-| `stable` | **定义冻结**，任何版本都必须提供，语义永不改变 |
-| `counters` | 可随时增删；读取方必须容忍缺失 |
-| `params` | 仅 sim，可随时增删 |
-
-`schema` 覆盖 `kind`、`meta` 与两种 `stable`；改动其中任何语义（包括性能计数窗口的起止条件）必须加 1。
-
-### 3.1 meta
-
-| 字段 | kind | 来源 |
-|---|---|---|
-| `commit`、`dirty` | 两者 | Makefile。`dirty`：主仓库或嵌入仓库的已跟踪文件有未提交修改；嵌入仓库自己的子模块不计（ysyxSoC 的 `make dev-init` 会给 rocket-chip 打补丁而不提交） |
-| `bench`、`args`、`cpu_mhz`、`dev_mhz` | sim | Makefile 以 harness 参数 `PERF_<KEY>=` 传入；直接运行仿真器时为 `null` |
-| `soc_delay_r`、`result`（`good_trap` / `bad_trap`）、`sim_seconds` | sim | 仿真器 |
-| `syn_mhz`（结果目录名）、`pdk`（yosys-sta `Makefile`）、`power_toggle`（`sta.tcl`）、`syn_flatten`（报告中有无 `=== design hierarchy ===`）、`yosys_version`（`yosys.log`）、`ieda_version`（`ieda_version.txt`，由 yosys-sta 的 `sta` 规则写出） | ppa | `ppa.py` |
-
-PPA 只有在 `syn_mhz`、`pdk`、`power_toggle`、`syn_flatten`、`yosys_version`、`ieda_version` 都一致时可比较。
-
-### 3.2 sim 的 stable、counters、params
-
-| 字段 | 定义 |
-|---|---|
-| `cycles` | 窗口内周期数（保留计数器，由 `Perf.collect` 生成） |
-| `instrs` | 窗口内提交指令数（在 WBU 中声明，不可删除） |
-| `ipc` | 严格等于 `instrs / cycles` |
-| `time_us` | `cycles / cpu_mhz` |
-
-- 性能计数窗口：第一次取到 PC ≥ `0xa0000000` 的指令时开始（跳过 bootloader，见 `ysyx_26010036.scala` 的 `Perf.collect`），到 trap 结束。
-- `counters` 只存 `uint64` 原始计数，不存比值；snake_case 带模块前缀（`ifu_`、`lsu_`、`icache_`…）。语义改变时改用新名字，不复用旧名。
-- `params` 来自 `CoreParams.scala`，由使用它的模块 `Perf.param` 声明，与计数器一同报告；只放微结构参数，频率、延迟等运行条件属于 `meta`。
-- microbench 读取计时器，访存延迟或时序变化会让 `instrs` 小幅波动（约 0.3%），比较时以 `cycles` 和分项计数为主。
-
-### 3.3 ppa 的 stable、counters
-
-| 字段 | 提取自 |
-|---|---|
-| `area_um2`、`seq_area_um2` | `synth_stat.txt` 中设计的 `Chip area` 及其后的 `of which used for sequential elements`（不展平时取 `top module`） |
-| `fmax_mhz`、`wns_ns` | `<DESIGN>.rpt` 首张表中 Clock Group 为 `core_clock`、Delay Type 为 `max` 的行的 Freq / Slack 最小值；时钟门控路径不计 |
-| `tns_ns` | `<DESIGN>.rpt` TNS 表 `core_clock` / `max` |
-| `power_mw` | `<DESIGN>.pwr` 的 `Total Power`，基于假定翻转率，只适合相对比较 |
-
-- 当前流程综合结果与约束频率无关，`area`、`fmax`、`power` 可跨 `syn_mhz` 比较，`wns`、`tns` 不可；改变综合策略后需重新确认。
-- `counters`：`cells`、`critical_endpoint`、`whs_ns`（未做 CTS，仅参考）、功耗分项；不展平时另有 `area_<module>_um2` / `seq_area_<module>_um2`（各模块**自身**面积，取各模块段的精确值；流水级间寄存器由顶层 `StageConnect` 生成，计入 `top`）。
-- 展平与不展平的数据不可相互比较。yosys-sta 报告格式变化时只改 `ppa.py`。
+字段定义、版本规则与关键指标的计算方式见 [perf-schema.md](perf-schema.md)。当前为 schema 1，计数器（`dbg_` 开头的诊断计数器除外）与参数的名字集合已冻结，任何增删都要升级 schema。
 
 ## 4. CI
 
@@ -154,6 +107,6 @@ sha256sum ~/ysyx-ci/release/ieda-<版本>-nangate45.tar.zst
 | 增加 benchmark | 改 workflow 中 `PERF_CASES` 默认值，或手动触发时填 `cases` |
 | 各模块面积 | 手动触发，`syn_flatten` 选 `0`，结果为 `ppa-hier`，与展平数据分开对比 |
 | 升级 am-kernels / nvboard | 改 `*_REV`（完整哈希，两个 workflow 都要改）；程序变化会改变 cycles，在 commit message 中说明 |
-| 新增计数器 / 参数 | 在模块中 `Perf.acc` / `Perf.param`，无需改 C++ 和脚本 |
-| 改 `stable` / `meta` / 窗口语义 | `schema` 加 1，同步修改 `performance_event.cpp`、`ppa.py`、`perf_report.py` 与本文 |
+| 增删计数器 / 参数 | 在模块中 `Perf.acc` / `Perf.param`；`PERF_SCHEMA` 加 1，在 `perf-schema.md` 新增一节，按需更新仪表盘。`dbg_` 诊断计数器可直接增删，只更新 `perf-schema.md` 的诊断计数器表 |
+| 改 `stable` / `meta` / 窗口语义 | `schema` 加 1，同步修改 `performance_event.cpp`、`ppa.py`、`perf_report.py` 与 `perf-schema.md` |
 | 本地对比两份数据 | `git show origin/perf-data:runs/<commit>/<名字>.json > x.json`，再 `python3 npc/scripts/perf_report.py <本次> --base <基线>` |

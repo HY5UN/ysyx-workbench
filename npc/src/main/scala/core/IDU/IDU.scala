@@ -119,7 +119,7 @@ class IDU extends Module {
     EBREAK -> Ctrl(excValid = true.B, excType = ExceptionType.Breakpoint, pcit = PfmCntInstType.SYS).toList,
     ECALL  -> Ctrl(excValid = true.B, excType = ExceptionType.EcallM, pcit = PfmCntInstType.SYS).toList,
     MRET   -> Ctrl(mret = true.B, pcit = PfmCntInstType.SYS).toList,
-    FENCEI -> Ctrl(fencei = true.B, pcSel = PcSel.NEXT).toList
+    FENCEI -> Ctrl(fencei = true.B, pcSel = PcSel.NEXT, pcit = PfmCntInstType.SYS).toList
   )
 
   val defaultCtrl = Ctrl(excValid = true.B, excType = ExceptionType.IllegalInstruction).toList
@@ -187,7 +187,7 @@ class IDU extends Module {
   // 性能计数
   Perf.acc("idu_empty", !io.in.valid) // 前端没有送来指令
   Perf.acc("idu_raw_stall", io.in.valid && io.raw.stall)
-  Perf.acc("idu_raw_stall_bubble", !io.in.valid && io.raw.stall) // 气泡的残留译码结果触发的伪 RAW 阻塞
+  Perf.acc("dbg_idu_raw_stall_bubble", !io.in.valid && io.raw.stall) // 气泡的残留译码结果触发的伪 RAW 阻塞
 
   when(io.in.bits.excValid) {
     io.out.bits.ctrl.excType  := io.in.bits.excType

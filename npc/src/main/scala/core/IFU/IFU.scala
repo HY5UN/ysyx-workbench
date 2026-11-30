@@ -134,4 +134,15 @@ class IFU(p : BTBParams)  extends Module {
     d := 0.U.asTypeOf(d)
     d.tag := tag
   }
+
+  // 性能计数
+  // 查询侧按取指 fire 统计, 包含之后被冲刷的错误路径取指
+  val btbWrite = updateBTB && branchReg.valid
+  Perf.acc("dbg_btb_hits", io.out.fire && readHit && !updateBTB)          // 命中且参与预测
+  Perf.acc("dbg_btb_hits_blocked", io.out.fire && readHit && updateBTB)   // 命中但本拍在更新 BTB, 预测被屏蔽为不跳转
+  Perf.acc("dbg_btb_updates", btbWrite && writeHit)                       // 已有表项, 更新饱和计数器
+  Perf.acc("dbg_btb_allocs", btbWrite && !writeHit && branchReg.taken)    // 新分配表项
+  Perf.acc("dbg_btb_evictions", btbWrite && !writeHit && branchReg.taken && validArr(writeIndex)(writeReplaceWay))
+  Perf.param("btb_entries", p.numEntries)
+  Perf.param("btb_ways", p.assoc)
 }

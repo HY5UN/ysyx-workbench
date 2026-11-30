@@ -124,9 +124,9 @@ class ICache(p: ICacheParams) extends Module {
   }
 
   // 性能计数
-  Perf.acc("ifu_fetched", io.in.fire)                     // 送入译码的指令数 (含之后被冲刷的)
+  // in.ready 不反映下游阻塞, 用 out.fire 才能保证每条指令只计一次
+  Perf.acc("ifu_fetched", io.out.fire)                    // 送入译码的指令数 (含之后被冲刷的)
   Perf.acc("icache_misses", state === State.sIdle && io.in.valid && !hit)
-  Perf.acc("icache_refills", io.axi.r.valid && io.axi.r.ready && io.axi.r.last)
   Perf.acc("icache_refill_cycles", state =/= State.sIdle) // 从发出读请求到最后一拍数据
   Perf.param("icache_bytes", p.bytes)
   Perf.param("icache_block_bytes", p.blockBytes)

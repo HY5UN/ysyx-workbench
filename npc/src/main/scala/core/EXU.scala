@@ -84,7 +84,9 @@ class EXU extends Module {
   val isBranch = ctrl.pcSel === PcSel.BRANCH
   Perf.acc("bp_branches", perfFire && isBranch)
   Perf.acc("bp_mispredicts", perfFire && isBranch && !branchCorrect)
-  Perf.acc("bp_jumps", perfFire && (ctrl.pcSel === PcSel.IMM || ctrl.pcSel === PcSel.RS1))
+  Perf.acc("bp_taken", perfFire && isBranch && branchTaken) // 实际跳转的分支
+  // 预测跳转, 实际不跳; 另一方向 = bp_mispredicts - bp_mispredict_taken
+  Perf.acc("bp_mispredict_taken", perfFire && isBranch && io.in.bits.branchPreTaken && !branchTaken)
   Perf.acc("exu_redirects", perfFire && io.redirectEn)
 
 }

@@ -97,20 +97,34 @@ void print_performance_counters()
     if (has("icache_misses"))
       line("icache miss rate", pct(get("icache_misses"), fetched));
   }
-  if (has("icache_refills") && has("icache_refill_cycles"))
-    line("icache refill latency", fixed(ratio(get("icache_refill_cycles"), get("icache_refills")), 2, " cyc"));
+  if (has("icache_misses") && has("icache_refill_cycles"))
+    line("icache miss penalty", fixed(ratio(get("icache_refill_cycles"), get("icache_misses")), 2, " cyc"));
   if (has("idu_empty"))
     line("idu empty (of cycles)", pct(get("idu_empty"), cycles));
 
   section("Branch");
   if (has("bp_branches") && has("bp_mispredicts"))
   {
-    line("branches", std::to_string(get("bp_branches")));
-    line("mispredicts", std::to_string(get("bp_mispredicts")));
-    line("accuracy", pct(get("bp_branches") - get("bp_mispredicts"), get("bp_branches")));
+    uint64_t br = get("bp_branches"), mis = get("bp_mispredicts");
+    line("branches", std::to_string(br));
+    line("mispredicts", std::to_string(mis) + "  MPKI " + fixed(1000.0 * ratio(mis, instrs), 2));
+    line("accuracy", pct(br - mis, br));
+    if (has("bp_taken"))
+      line("taken (of branches)", pct(get("bp_taken"), br));
+    if (has("bp_mispredict_taken"))
+    {
+      uint64_t t2n = get("bp_mispredict_taken");
+      line("mispred T->N / N->T", std::to_string(t2n) + " / " + std::to_string(mis > t2n ? mis - t2n : 0));
+    }
+    if (has("dbg_btb_hits") && has("dbg_btb_hits_blocked"))
+    {
+      uint64_t hits = get("dbg_btb_hits"), blocked = get("dbg_btb_hits_blocked");
+      line("btb hits (of branches)", pct(hits + blocked, br) + "  (" + std::to_string(blocked) + " blocked)");
+    }
   }
-  if (has("bp_jumps"))
-    line("jumps", std::to_string(get("bp_jumps")));
+  if (has("dbg_btb_updates") && has("dbg_btb_allocs") && has("dbg_btb_evictions"))
+    line("btb upd / alloc / evict", std::to_string(get("dbg_btb_updates")) + " / " + std::to_string(get("dbg_btb_allocs")) +
+                                        " / " + std::to_string(get("dbg_btb_evictions")));
   if (has("exu_redirects"))
     line("exu redirects", std::to_string(get("exu_redirects")));
   if (has("wbu_redirects"))
@@ -119,10 +133,12 @@ void print_performance_counters()
   section("Stall (of cycles)");
   if (has("idu_raw_stall"))
     line("raw stall", pct(get("idu_raw_stall"), cycles));
-  if (has("idu_raw_stall_bubble"))
-    line("raw stall on bubble", pct(get("idu_raw_stall_bubble"), cycles));
+  if (has("dbg_idu_raw_stall_bubble"))
+    line("raw stall on bubble", pct(get("dbg_idu_raw_stall_bubble"), cycles));
   if (has("lsu_stall"))
     line("lsu stall", pct(get("lsu_stall"), cycles));
+  if (has("dbg_arb_ifu_wait") && has("dbg_arb_lsu_wait"))
+    line("arb wait ifu / lsu", pct(get("dbg_arb_ifu_wait"), cycles) + " / " + pct(get("dbg_arb_lsu_wait"), cycles));
 
   section("LSU");
   if (has("lsu_reads") && has("lsu_read_cycles"))
