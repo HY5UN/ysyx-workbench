@@ -1,0 +1,65 @@
+# perf-cloud.yml 中 sim 与 ppa job 共用的工具安装. 版本由调用方 workflow 的 env 给出:
+# OSS_CAD_SUITE_TAG, MILL_LAUNCHER_VERSION, MILL_LAUNCHER_SHA256
+name: setup-tools
+description: 安装 oss-cad-suite (Verilator, yosys), Java 17, mill, 并恢复 npc 的 mill 依赖缓存
+outputs:
+  mill-cache-key:
+    description: npc 的 mill 依赖缓存的 key
+    value: ${{ steps.mill-key.outputs.key }}
+runs:
+  using: composite
+  steps:
+    - name: Restore oss-cad-suite
+      id: oss-cad-suite
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/oss-cad-suite
+        key: oss-cad-suite-${{ env.OSS_CAD_SUITE_TAG }}
+
+    - name: Download oss-cad-suite
+      if: steps.oss-cad-suite.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        curl -fsSL "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/$OSS_CAD_SUITE_TAG/oss-cad-suite-linux-x64-${OSS_CAD_SUITE_TAG//-/}.tgz" \
+          | tar xz -C "$HOME"
+
+    # 立即保存, 不等 job 结束: job 失败时 actions/cache 的自动保存不会执行.
+    # sim 与 ppa 同时未命中时两者都会保存, 后一个只给出警告
+    - name: Save oss-cad-suite
+      if: steps.oss-cad-suite.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/oss-cad-suite
+        key: oss-cad-suite-${{ env.OSS_CAD_SUITE_TAG }}
+
+    - name: Set up PATH
+      shell: bash
+      run: |
+        echo "$HOME/oss-cad-suite/bin" >> "$GITHUB_PATH"
+        "$HOME/oss-cad-suite/bin/verilator" --version
+        "$HOME/oss-cad-suite/bin/yosys" -V
+
+    - name: Set up Java
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: "17"
+
+    - name: Install mill
+      shell: bash
+      run: bash .github/scripts/install-mill.sh
+
+    # npc 的 Chisel 依赖与 mill 本体, 以构建文件为 key; 由 sim job 用输出的 mill-cache-key 保存
+    - name: Mill cache key
+      id: mill-key
+      shell: bash
+      run: echo "key=mill-npc-$(cat npc/build.sc npc/.mill-version | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore mill cache
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cache/coursier
+          ~/.cache/mill
+        key: ${{ steps.mill-key.outputs.key }}

@@ -5,7 +5,9 @@
 有两个 workflow，结果归档到同一个分支：
 
 - `.github/workflows/perf.yml`：自托管 runner（本机 WSL），运行短的 benchmark（默认 `microbench:test`）和 PPA，见第 1～6 节；
-- `.github/workflows/perf-cloud.yml`：GitHub 托管的 runner，只运行耗时长的 benchmark（默认 `microbench:train`），不做 PPA，见第 7 节。
+- `.github/workflows/perf-cloud.yml`：GitHub 托管的 runner，运行耗时长的 benchmark（默认 `microbench:train`）和 PPA，见第 7 节。
+
+两个 workflow 都会产生 PPA，同时启用时只能保留一个来源（见 7.2）。目前本机 runner 已停用，`perf.yml` 在网页上处于 Disabled 状态。
 
 两者共用 `.github/scripts/` 中的脚本（拉取 am-kernels / nvboard、生成报告并归档）。对比脚本是 `npc/scripts/perf_report.py`（本地也能用，见第 4 节）。
 
@@ -182,12 +184,16 @@ CI 中 `make` 调用根 Makefile 的 tracer 时，tracer commit 只会留在 run
 
 ## 7. 云端 runner（perf-cloud.yml）
 
-GitHub 托管的 runner 对公开仓库免费、不需要本机开着，但每个 job 都是全新的虚拟机，单个 job 最长 6 小时。`perf-cloud.yml` 因此只做仿真，并把准备工作拆成单独的 job：
+GitHub 托管的 runner 对公开仓库免费、不需要本机开着，但每个 job 都是全新的虚拟机，单个 job 最长 6 小时。`perf-cloud.yml` 因此把准备工作、仿真、PPA 和报告拆成单独的 job，各自计时：
 
 | job | 内容 | 耗时 |
 |---|---|---|
 | `soc` | 以 ysyxSoC 的 gitlink 哈希为 key，缓存仿真用到的 `ysyxSoC/build/`（`ysyxSoCFull.v`）和 `ysyxSoC/perip/`。未命中时按 `patch/` 还原 ysyxSoC（含 `make dev-init`），用 mill 生成 Verilog 后保存 | 命中时几秒；未命中时克隆 rocket-chip 并编译，约 1 小时 |
-| `sim` | 恢复上面的缓存（不需要 ysyxSoC 的 git 仓库），安装工具，对 `PERF_CASES` 逐项运行 `make perf-sim`，生成报告并归档 | 取决于 benchmark，必须在 6 小时内结束 |
+| `sim`（依赖 `soc`） | 恢复上面的缓存（不需要 ysyxSoC 的 git 仓库），对 `PERF_CASES` 逐项运行 `make perf-sim`，结果上传为 artifact `data-sim` | 取决于 benchmark，必须在 6 小时内结束；`microbench:train` 约 30 分钟 |
+| `ppa`（与上面并行） | 按 `patch/` 还原 yosys-sta，下载 iEDA 与 PDK（见 7.3），运行 `make perf-ppa`，结果上传为 `data-ppa`，报告与日志上传为 `ppa-reports` | 几分钟 |
+| `report`（依赖 `sim`、`ppa`） | 下载 `data-*`，生成 job summary 并归档。任一方失败时照常报告另一方 | 1 分钟以内 |
+
+`sim` 和 `ppa` 用到的工具由 `.github/actions/setup-tools` 统一安装。
 
 ### 7.1 与本机对齐的环境
 
@@ -196,7 +202,8 @@ cycles 只取决于 RTL、程序二进制和仿真器，以下几项与本机一
 | 依赖 | 做法 |
 |---|---|
 | 系统 | `ubuntu-24.04`，与本机相同 |
-| Verilator | oss-cad-suite 的固定 release（`OSS_CAD_SUITE_TAG`），与本机 `~/oss-cad-suite` 相同；整个目录缓存 |
+| Verilator、yosys | oss-cad-suite 的固定 release（`OSS_CAD_SUITE_TAG`），与本机 `~/oss-cad-suite` 相同；整个目录缓存 |
+| iEDA、PDK | 本机 `~/ysyx-ci/yosys-sta` 的副本，见 7.3 |
 | RISC-V gcc | apt 的 `g++-riscv64-linux-gnu`（13.3），并像本机一样注释掉 `gnu/stubs.h` 中的 `stubs-ilp32.h`。gcc 版本决定 microbench 二进制，从而影响指令数 |
 | mill | 与本机相同的 1.1.6 启动脚本（校验哈希），按 `.mill-version` 下载实际版本；npc 的 Chisel 依赖按构建文件缓存 |
 | Java | `actions/setup-java` 安装 Temurin 17 |
@@ -207,8 +214,29 @@ cycles 只取决于 RTL、程序二进制和仿真器，以下几项与本机一
 
 - **单个 benchmark 必须在 6 小时内跑完。** job 超时设为 350 分钟；perf 构建的仿真器在 330 分钟时自行超时退出（`npc/csrc/config.h` 的 `MAX_SIM_TIME_MINUTES`），日志中能看到 `[TIMEOUT]` 和最后提交的 PC。超时不写出 JSON，报告中显示为"没有产生数据"。Verilator 仿真是单线程的，云端单线程性能一般不如台式机，预计比本机慢 1.5～2 倍，第一次运行后看 `sim_seconds` 估算余量。更长的 benchmark 只能放回自托管 runner（自托管 job 上限为 5 天）。
 - **缓存 7 天没用会被清理**，总量超过 10 GB 时也会清理最旧的。之后的第一次运行 `soc` job 会冷启动，并重新下载 oss-cad-suite（约 700 MB）。
-- **只做仿真。** PPA 由 `perf.yml` 产生；报告检查假定频率时，使用 `perf-data` 中同一 commit 已归档的 `ppa.json`（通常自托管 runner 已先完成）。
-- **两个 workflow 同时归档**时，后推送的一方被拒后会变基到远端最新再重试。双方写入不同的文件，不会冲突。
+- **PPA 只能有一个来源。** 两个 workflow 同时启用时都会写 `runs/<sha>/ppa.json`；工具和 PDK 完全一致时内容相同，否则归档时变基冲突、推送失败。重新启用本机 runner 前，先把 `perf.yml` 的 `PERF_PPA` 设为空并去掉其中的 `make perf-ppa`，或者反过来去掉云端的 `ppa` job。
+- **两个 workflow 同时归档**时，后推送的一方被拒后会变基到远端最新再重试。双方写入不同的文件（或内容相同的 `commit.txt`），不会冲突。
 - 云端虚拟机用完即销毁，比自托管 runner 安全，但 `perf-cloud.yml` 仍只响应 `push` 和手动触发，与 `perf.yml` 保持一致。
 
-手动触发时，在 **Actions → perf-cloud → Run workflow** 中填写 `cases`。
+手动触发时，在 **Actions → perf-cloud → Run workflow** 中填写 `cases`；需要各模块面积时 `syn_flatten` 选 `0`。
+
+### 7.3 iEDA 与 PDK
+
+iEDA 和 PDK 不在任何仓库里。云端使用本机 `~/ysyx-ci/yosys-sta` 的副本，打包后作为本仓库的 Release 附件发布，`ppa` job 下载并校验 sha256 后解压进 yosys-sta：
+
+- 内容：`bin/iEDA` 与 `pdk/nangate45/`（`iEDA-old` 与 `icsprout55` 用不到，不发布）。
+- 当前版本：tag `ci-assets-ieda-g65c39fd`，地址与 sha256 写在 `perf-cloud.yml` 的 `CI_ASSETS_URL` / `CI_ASSETS_SHA256`。
+- iEDA 的运行时依赖 `libunwind8`、`libtbb12` 由 apt 安装。
+
+更换 iEDA 时：
+
+1. 替换 `~/ysyx-ci/yosys-sta/bin/iEDA`，再重新打包：
+
+   ```bash
+   cd ~/ysyx-ci/yosys-sta
+   tar --owner=0 --group=0 --numeric-owner -cf - bin/iEDA pdk/nangate45 | zstd -19 -T0 -o ~/ysyx-ci/release/ieda-<版本>-nangate45.tar.zst
+   sha256sum ~/ysyx-ci/release/ieda-<版本>-nangate45.tar.zst
+   ```
+
+2. 在 GitHub 上新建一个 pre-release（tag 如 `ci-assets-ieda-<版本>`），上传这个文件。旧的 Release 保留，历史 commit 重新运行时还要用。
+3. 修改 `perf-cloud.yml` 中的 `CI_ASSETS_URL` 和 `CI_ASSETS_SHA256`。新的 `ieda_version` 与基线不同，报告会提示 PPA 数据不可比较。
