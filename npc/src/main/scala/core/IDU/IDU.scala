@@ -3,7 +3,9 @@ package top
 import chisel3._
 import chisel3.util._
 
-import RV32EInstr._
+import RV32IInstr._
+import RV32MInstr._
+
 class IDU2EXU extends ICA2IDU {
   val rd       = UInt(5.W)
   val imm      = UInt(32.W)

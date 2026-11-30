@@ -64,7 +64,7 @@ const char *reg_names[] = {
     "$0", "ra", "sp", "gp", "tp", "t0", "t1", "t2",
     "s0", "s1", "a0", "a1", "a2", "a3", "a4", "a5"};
 
-void CPU::reg_print()
+void CPU::print_all_regs()
 {
     for (int i = 0; i < REG_NUM; i++)
     {
@@ -113,15 +113,24 @@ const char *sim_result_name(SimResult r)
 {
     switch (r)
     {
-    case SimResult::Running: return "running";
-    case SimResult::GoodTrap: return "good_trap";
-    case SimResult::BadTrap: return "bad_trap";
-    case SimResult::Timeout: return "timeout";
-    case SimResult::Hang: return "hang";
-    case SimResult::DifftestMismatch: return "difftest_mismatch";
-    case SimResult::Finish: return "finish";
-    case SimResult::Error: return "error";
-    case SimResult::Quit: return "quit";
+    case SimResult::Running:
+        return "running";
+    case SimResult::GoodTrap:
+        return "good_trap";
+    case SimResult::BadTrap:
+        return "bad_trap";
+    case SimResult::Timeout:
+        return "timeout";
+    case SimResult::Hang:
+        return "hang";
+    case SimResult::DifftestMismatch:
+        return "difftest_mismatch";
+    case SimResult::Finish:
+        return "finish";
+    case SimResult::Error:
+        return "error";
+    case SimResult::Quit:
+        return "quit";
     }
     return "unknown";
 }
@@ -191,15 +200,19 @@ void CPU::execute_once()
 #ifdef ENABLE_FST
     fst_dump_once();
 #endif
+    if (dut_CPU_state.gpr[2] > 0x82042e3c)
+    {
+        // printf("[npc] sp = 0x%08x\n", dut_CPU_state.gpr[2]);
+    }
 
     // ================= 性能监控与超时管理 =================
-    if (cycle_count % 500000 == 0) 
+    if (cycle_count % 500000 == 0)
     {
         auto now = std::chrono::steady_clock::now();
 
         // 1. 处理超时停机逻辑
         auto elapsed_mins = std::chrono::duration_cast<std::chrono::minutes>(now - prog_start).count();
-        if (elapsed_mins >= MAX_SIM_TIME_MINUTES) 
+        if (elapsed_mins >= MAX_SIM_TIME_MINUTES)
         {
             printf("\n======================================================\n");
             printf(">>> [TIMEOUT] 仿真已运行 %ld 分钟，达到最大允许时长！\n", elapsed_mins);
@@ -255,7 +268,7 @@ void CPU::execute_once()
         }
         else
         {
-            reg_print();
+            print_all_regs();
             printf(">>> HIT BAD TRAP! x10 = 0x%08x\n", dut_CPU_state.gpr[10]);
         }
         printf(">>> pc= 0x%08x  总周期=%llu  总指令=%llu    ipc=%.4f\n", ebreak_pc, cycle_count, inst_count, (float)inst_count / cycle_count);

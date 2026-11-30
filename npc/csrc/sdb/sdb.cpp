@@ -67,7 +67,7 @@ static int cmd_info(char *args)
   }
   if (strcmp(subcmd, "r") == 0)
   {
-    cpu->reg_print();
+    cpu->print_all_regs();
   }
   else if (strcmp(subcmd, "w") == 0)
   {

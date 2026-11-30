@@ -18,6 +18,7 @@ word_t exception(word_t pc, word_t mcause)
     csr(MSTATUS) &= ~MIE;
     csr(MEPC) = pc;
     csr(MCAUSE) = mcause;
+    // printf("[nemu] exception: MTVEC = 0x%08x\n", csr(MTVEC));
     return csr(MTVEC);
     // printf("ETRACE: exception at pc = " FMT_WORD ", dnpc = " FMT_WORD ", mcause = " FMT_WORD "\n", s->pc, s->dnpc, mcause);
 }

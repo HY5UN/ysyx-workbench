@@ -24,7 +24,7 @@ public:
     CPU(int argc, char **argv);
     ~CPU();
 
-    void reg_print();
+    void print_all_regs();
     void reset(int n);
     void execute(uint64_t steps); // 执行至多 steps 个周期, 结束 (result 不为 Running) 时停止
     void execute_once();

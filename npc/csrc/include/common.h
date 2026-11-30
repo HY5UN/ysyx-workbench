@@ -9,7 +9,7 @@
 #include "verilated.h"
 
 // difftest
-#define REG_NUM 16
+#define REG_NUM 32
 extern long long bin_size;
 extern uint32_t rom[];
 extern uint8_t memory[];

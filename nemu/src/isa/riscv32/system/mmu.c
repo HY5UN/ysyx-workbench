@@ -24,6 +24,7 @@ int isa_mmu_check(vaddr_t vaddr, int len, int type)
   if (SATP & 0x80000000)
   {
     // printf("satp: %x\n", SATP);
+    // return MMU_DIRECT;
     return MMU_TRANSLATE;
   }
   else

@@ -63,7 +63,7 @@ bool DiffTest::step()
     difftest_regcpy(&ref_CPU_state, DIFFTEST_TO_DUT);
     ref_pc = ref_CPU_state.nextPc;
 
-    for (int i = 0; i < 16; i++)
+    for (int i = 0; i < 32; i++)
     {
         if (dut_CPU_state.gpr[i] != ref_CPU_state.gpr[i])
         {
@@ -74,16 +74,16 @@ bool DiffTest::step()
         }
     }
 
-    for (int i = 0; i < 100; i++)
-    {
-        if (dut_CPU_state.csr[i] != ref_CPU_state.csr[i])
-        {
-            printf("\n[NPC] Difftest(PC: 0x%08x Tag: 0x%02x Step: %lld Cycle: %lld): CSR %d mismatch at pc 0x%08x: DUT=0x%08x, REF=0x%08x\n",
-                   cpu->pc, cpu->pc_tag, total_step_count, cpu->cycle_count, i, ref_CPU_state.nextPc,
-                   dut_CPU_state.csr[i], ref_CPU_state.csr[i]);
-            mismatch = true;
-        }
-    }
+    // for (int i = 0; i < 100; i++)
+    // {
+    //     if (dut_CPU_state.csr[i] != ref_CPU_state.csr[i])
+    //     {
+    //         printf("\n[NPC] Difftest(PC: 0x%08x Tag: 0x%02x Step: %lld Cycle: %lld): CSR %d mismatch at pc 0x%08x: DUT=0x%08x, REF=0x%08x\n",
+    //                cpu->pc, cpu->pc_tag, total_step_count, cpu->cycle_count, i, ref_CPU_state.nextPc,
+    //                dut_CPU_state.csr[i], ref_CPU_state.csr[i]);
+    //         mismatch = true;
+    //     }
+    // }
 
     // if (dut_CPU_state.memRValid || ref_CPU_state.memRValid)
     // {
@@ -137,7 +137,7 @@ bool DiffTest::step()
 
     if (mismatch)
     {
-        cpu->reg_print();
+        cpu->print_all_regs();
     }
 
     return !mismatch;

@@ -14,19 +14,16 @@ class RegFile extends Module {
     val wen    = Input(Bool())
   })
 
-  val raddr1 = io.raddr1(3, 0)
-  val raddr2 = io.raddr2(3, 0)
-  val waddr  = io.waddr(3, 0)
 
-  val regFile = Reg(Vec(16, UInt(32.W)))
+  val regFile = Reg(Vec(32, UInt(32.W)))
 
 
   when(io.wen) {
-    regFile(waddr) := io.wdata
+    regFile(io.waddr) := io.wdata
   }
   regFile(0) := 0.U
-  io.rdata1 := regFile(raddr1)
-  io.rdata2 := regFile(raddr2)
+  io.rdata1 := regFile(io.raddr1)
+  io.rdata2 := regFile(io.raddr2)
 
   Difftest.gpr(regFile)
 }
