@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "kind": "sim",
+  "meta": {
+    "commit": "db014a2f",
+    "dirty": false,
+    "bench": "microbench",
+    "args": "train",
+    "cpu_mhz": 500,
+    "dev_mhz": 100,
+    "soc_delay_r": 5.0000,
+    "result": "good_trap",
+    "sim_seconds": 2191.448
+  },
+  "stable": {
+    "cycles": 2841329023,
+    "instrs": 192216554,
+    "ipc": 0.067650,
+    "time_us": 5682658.046
+  },
+  "counters": {
+    "bp_branches": 52004122,
+    "bp_jumps": 3745680,
+    "bp_mispredicts": 38034427,
+    "commit_branch": 52004122,
+    "commit_csr": 4,
+    "commit_i": 86472056,
+    "commit_jump": 3745681,
+    "commit_load": 15612025,
+    "commit_r": 25834221,
+    "commit_store": 6853721,
+    "commit_sys": 0,
+    "commit_upper": 1694724,
+    "cycles": 2841329023,
+    "exu_redirects": 41780107,
+    "icache_misses": 39742703,
+    "icache_refill_cycles": 1766703094,
+    "icache_refills": 39742703,
+    "idu_empty": 2016298050,
+    "idu_raw_stall": 25342379,
+    "idu_raw_stall_bubble": 3871295,
+    "ifu_fetched": 231375003,
+    "instrs": 192216554,
+    "lsu_read_cycles": 933651566,
+    "lsu_reads": 15612025,
+    "lsu_stall": 1203315624,
+    "lsu_write_cycles": 269664058,
+    "lsu_writes": 6853721,
+    "wbu_redirects": 0
+  },
+  "params": {
+    "icache_block_bytes": 16,
+    "icache_bytes": 32,
+    "icache_ways": 1
+  }
+}
