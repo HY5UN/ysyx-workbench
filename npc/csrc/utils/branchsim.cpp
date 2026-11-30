@@ -10,6 +10,9 @@
 #include "include/trace.h"
 #include "config.h"
 
+// 本文件私有类型放入匿名命名空间, 避免与其它 .cpp 中同名类型 (如 SimResult) 违反 ODR 导致堆损坏
+namespace {
+
 // 替换策略枚举
 enum class ReplacePolicy
 {
@@ -281,6 +284,8 @@ std::string get_pred_name(PredictorType pt)
     default:                            return "Unknown";
     }
 }
+
+} // namespace
 
 // ==============================================================================
 // 模式：设计空间探索 (DSE)

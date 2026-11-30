@@ -7,7 +7,7 @@ BUILD_DIR = ./build
 YSYXSOC_DIR = $(abspath ../ysyxSoC)
 
 YOSYS_STA_DIR ?= $(abspath ./tools/yosys-sta)
-CLK_FREQ_MHZ ?= 800
+CLK_FREQ_MHZ ?= 500
 CLK_PORT_NAME ?= clock
 SYN_FLATTEN ?= 1
 SDC_FILE ?= $(YOSYS_STA_DIR)/scripts/default.sdc

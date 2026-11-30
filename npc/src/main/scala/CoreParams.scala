@@ -4,9 +4,9 @@ import chisel3.util.isPow2
 import chisel3.util.log2Ceil
 
 case class ICacheParams(
-  bytes:      Int = 128,
-  blockBytes: Int = 16,
-  ways: Int = 2) {
+  bytes:      Int = 8192,
+  blockBytes: Int = 64,
+  ways: Int = 8) {
   require(blockBytes >= 4 && isPow2(blockBytes), "blockBytes must be a power of 2 and at least 4")
   require(isPow2(ways), "PLRU 实现要求 ways 为 2 的幂")
   require(bytes % (blockBytes * ways) == 0, "bytes must be a multiple of blockBytes * ways")
@@ -20,8 +20,8 @@ case class ICacheParams(
 }
 
 case class BTBParams(
-  numEntries: Int = 4,
-  assoc: Int = 4) {
+  numEntries: Int = 32,
+  assoc: Int = 8) {
   def numGroups: Int = numEntries / assoc
   def indexLen:  Int = log2Ceil(numGroups)
   def tagWidth:  Int = 32 - (indexLen + 2)
