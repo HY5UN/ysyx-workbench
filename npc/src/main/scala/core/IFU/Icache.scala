@@ -73,8 +73,6 @@ class ICache(p: ICacheParams) extends Module {
   BundleConnect(io.in.bits, io.out.bits)
   io.in.ready          := false.B
   io.out.valid         := false.B
-  val flushReg = RegEnable(true.B, false.B, io.in.bits.flush)
-  val isFlush  = flushReg || io.in.bits.flush
 
   switch(state) {
     is(State.sIdle) {
@@ -103,12 +101,13 @@ class ICache(p: ICacheParams) extends Module {
         cache(index)(replaceWay).data(refillOffset) := io.axi.r.data
         refillOffset                                := refillOffset + 1.U
         when(io.axi.r.last) {
-          validArr(index)(replaceWay)  := !isFlush
+          // refill 期间 IFU→ICA 级寄存器被 stall 锁住, pc 不变, 填入的行与 tag 一致,
+          // 即使期间发生冲刷 (错误路径) 也可以安全保留
+          validArr(index)(replaceWay)  := true.B
           if (p.ways > 1) PLRU.access(plruBits.get(index), replaceWay)
           cache(index)(replaceWay).tag := tag
 
-          state    := State.sIdle
-          flushReg := false.B
+          state := State.sIdle
         }
         when(io.axi.r.resp =/= 0.U) {
           excValidReg := true.B

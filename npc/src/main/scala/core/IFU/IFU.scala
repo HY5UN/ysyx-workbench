@@ -5,7 +5,6 @@ import chisel3.util._
 class IFU2ICA extends Bundle {
   val pc             = UInt(32.W)
   val branchPreTaken = Bool()
-  val flush          = Output(Bool())
   val debug          = Option.when(Sim.enabled)(new DebugInfo)
 }
 
@@ -45,7 +44,6 @@ class IFU(p : BTBParams)  extends Module {
 
   io.out.bits.pc    := pc
   io.out.valid      := false.B
-  io.out.bits.flush := io.redirectEn
 
   // BTB
   val btb      = Reg(Vec(p.numGroups, Vec(p.assoc, new BTBEntry(p.tagWidth))))
