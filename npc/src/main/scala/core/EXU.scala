@@ -16,7 +16,7 @@ class EXU extends Module {
     val redirectEn = Output(Bool())
     val redirectPc = Output(UInt(32.W))
 
-    // val branch = Output(new BranchInfo) // unused
+    val branch = Output(new BranchInfo) // unused
 
     val fenceiValid = Output(Bool())
   })
@@ -54,18 +54,18 @@ class EXU extends Module {
       PcSel.BRANCH -> Mux(branchTaken, pcImm, pc4)
     )
   )
-  // val branchCorrect = (ctrl.pcSel === PcSel.BRANCH && io.in.bits.branchPreTaken === branchTaken)
-  val branchCorrect = (ctrl.pcSel === PcSel.BRANCH && !branchTaken)
+  val branchCorrect = (ctrl.pcSel === PcSel.BRANCH && io.in.bits.branchPreTaken === branchTaken)
+  // val branchCorrect = (ctrl.pcSel === PcSel.BRANCH && !branchTaken)
   val needRedirect = !(ctrl.pcSel === PcSel.NEXT || branchCorrect)
   io.redirectEn := !ctrl.excValid && io.in.valid && (needRedirect || ctrl.fencei)
 
   io.fenceiValid := ctrl.fencei && !ctrl.excValid && io.in.valid
 
-  // io.branch.pc     := io.in.bits.pc
-  // io.branch.target := pcImm
-  // io.branch.dir    := io.in.bits.imm(12)
-  // io.branch.valid  := (ctrl.pcSel === PcSel.BRANCH) && !ctrl.excValid && io.in.valid
-  // io.branch.taken  := branchTaken
+  io.branch.pc     := io.in.bits.pc
+  io.branch.target := pcImm
+  io.branch.dir    := io.in.bits.imm(12)
+  io.branch.valid  := (ctrl.pcSel === PcSel.BRANCH) && !ctrl.excValid && io.in.valid
+  io.branch.taken  := branchTaken
 
   // 写回补充
   switch(ctrl.rdSel) {

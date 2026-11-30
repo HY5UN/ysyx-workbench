@@ -15,7 +15,7 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
 
   DriveZeroSinks(io)
 
-  val ifu = Module(new IFU())
+  val ifu = Module(new IFU(p.btb))
   val ica = Module(new ICache(p.icache))
   val idu = Module(new IDU())
   val exu = Module(new EXU())
@@ -23,15 +23,14 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
   val wbu = Module(new WBU())
 
   val exuFlush, wbuFlush = WireInit(false.B)
-  val numStages          = 4
+  val numStages          = 5
   val stallReqs          = WireDefault(VecInit(Seq.fill(numStages)(false.B)))
   val stallEns           = WireDefault(VecInit(Seq.fill(numStages)(false.B)))
   for (i <- 0 until numStages) {
     stallEns(i) := stallReqs.asUInt(numStages - 1, i).orR
   }
 
-  // StageConnect(ifu.io.out, ica.io.in, exuFlush, stallReqs(numStages - 5), stallEns(numStages - 5))
-  ica.io.in <> ifu.io.out
+  StageConnect(ifu.io.out, ica.io.in, exuFlush, stallReqs(numStages - 5), stallEns(numStages - 5))
   StageConnect(ica.io.out, idu.io.in, exuFlush, stallReqs(numStages - 4), stallEns(numStages - 4))
   StageConnect(idu.io.out, exu.io.in, wbuFlush, stallReqs(numStages - 3), stallEns(numStages - 3))
   StageConnect(exu.io.out, lsu.io.in, wbuFlush, stallReqs(numStages - 2), stallEns(numStages - 2))
@@ -61,6 +60,9 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
   csr.io.excValid      := wbu.io.excValid
   csr.io.excType       := wbu.io.excType
   csr.io.excPc         := wbu.io.in.bits.pc
+
+  ifu.io.branch<> exu.io.branch
+
 
   // RAW冒险处理
   val rs1Stall  = WireDefault(false.B)
