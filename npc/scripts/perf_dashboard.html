@@ -1,0 +1,658 @@
+<!doctype html>
+<!--
+  NPC 性能 dashboard 的页面模板. 由 perf_dashboard.py 把数据填入下方 #perf-data 中的占位符后输出为 index.html,
+  不要直接打开本文件. 数据格式见 perf_dashboard.py; 各 JSON 的字段见 npc/scripts/perf_report.py.
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NPC 性能趋势</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #ffffff; --surface: #ffffff; --band: #f5f5f3; --ink: #0b0b0b; --ink2: #52514e; --muted: #898781;
+  --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,.12); --hover: rgba(11,11,11,.04);
+  --s1: #2a78d6; --s2: #eb6834; --good: #006300; --bad: #d03b3b; --warn: #fab219;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --band: #222220; --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,.10); --hover: rgba(255,255,255,.05);
+    --s1: #3987e5; --s2: #d95926; --good: #0ca30c; --bad: #e66767; --warn: #fab219;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0d0d0d; --surface: #1a1a19; --band: #222220; --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
+  --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,.10); --hover: rgba(255,255,255,.05);
+  --s1: #3987e5; --s2: #d95926; --good: #0ca30c; --bad: #e66767; --warn: #fab219;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1400px; margin: 0 auto; padding: 24px 16px 48px; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+h2 { font-size: 16px; margin: 32px 0 12px; }
+a { color: var(--s1); }
+code, .mono { font-family: var(--mono); font-size: 12.5px; }
+.sub { color: var(--ink2); font-size: 13px; }
+.muted { color: var(--muted); }
+
+.filters { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; margin: 20px 0 8px; padding: 12px 0; border-top: 1px solid var(--grid); border-bottom: 1px solid var(--grid); }
+.filters label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink2); font-size: 13px; }
+select, button { font: inherit; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
+select { max-width: 100%; }
+button { cursor: pointer; }
+button:hover { background: var(--hover); }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+
+.banner { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border); border-left: 3px solid var(--warn); border-radius: 6px; background: var(--surface); font-size: 13px; }
+.banner:empty { display: none; }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 16px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+.tile .k { color: var(--ink2); font-size: 12.5px; }
+.tile .v { font-size: 22px; font-weight: 600; margin: 2px 0; }
+.tile .d { font-size: 12.5px; }
+.good { color: var(--good); } .bad { color: var(--bad); } .neutral { color: var(--ink2); }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 12px 4px; min-width: 0; }
+.card h3 { font-size: 14px; margin: 0; }
+.card .formula { color: var(--muted); font-size: 12px; font-family: var(--mono); overflow-wrap: anywhere; }
+.card .chart { height: 220px; margin-top: 4px; }
+.card .controls { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+
+.tt { font-size: 12.5px; max-width: 320px; white-space: normal; }
+.tt .h { color: var(--ink2); }
+.tt .s { margin: 2px 0 6px; }
+.tt .row { display: flex; align-items: baseline; gap: 6px; }
+.tt .key { display: inline-block; width: 12px; height: 2px; border-radius: 1px; flex: none; transform: translateY(-3px); }
+.tt .val { font-weight: 600; }
+.tt .note { margin-top: 6px; color: var(--ink2); }
+
+.cmp-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 12px; }
+.commits { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; margin-bottom: 12px; }
+.commit { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 13px; }
+.commit pre { margin: 6px 0 0; white-space: pre-wrap; font: inherit; color: var(--ink2); }
+.badge { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 4px; text-align: center; font-size: 12px; font-weight: 600; background: var(--ink); color: var(--surface); }
+.badge.a { background: var(--muted); }
+
+.tablewrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { color: var(--ink2); font-weight: 500; position: sticky; top: 0; background: var(--surface); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.wrap { white-space: normal; min-width: 200px; }
+tr.sec td { font-weight: 600; background: var(--band); }
+tbody tr.click { cursor: pointer; }
+tbody tr.click:hover { background: var(--hover); }
+tr.selected td { background: var(--hover); }
+.warn-icon { color: var(--warn); }
+ul.warns { margin: 4px 0 0; padding-left: 18px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>NPC 性能趋势</h1>
+  <div class="sub" id="meta"></div>
+
+  <div class="filters" role="group" aria-label="筛选">
+    <label>仿真数据 <select id="f-sim"></select></label>
+    <label>PPA 数据 <select id="f-ppa"></select></label>
+    <span class="seg" role="group" aria-label="横轴">
+      <button type="button" data-x="order">按 commit</button>
+      <button type="button" data-x="time">按时间</button>
+    </span>
+    <label><input type="checkbox" id="f-log"> 对数纵轴</label>
+    <span class="muted" style="font-size:12.5px">点击图中的点或表格行选择要对比的 commit (最近两次点击为 A、B)</span>
+  </div>
+  <div class="banner" id="banner"></div>
+
+  <div class="tiles" id="tiles"></div>
+  <div id="sections"></div>
+
+  <h2 id="cmp">对比 <span class="badge a">A</span> → <span class="badge">B</span></h2>
+  <div class="cmp-head">
+    <label class="sub">A <select id="sel-a"></select></label>
+    <button type="button" id="swap">交换</button>
+    <label class="sub">B <select id="sel-b"></select></label>
+    <label class="sub"><input type="checkbox" id="only-changed" checked> 只显示变化 ≥ 0.1% 的项</label>
+  </div>
+  <div class="commits" id="commits"></div>
+  <div class="tablewrap"><table id="cmp-table"></table></div>
+
+  <h2>全部 commit</h2>
+  <div class="tablewrap"><table id="runs-table"></table></div>
+</main>
+
+<script id="perf-data" type="application/json">__PERF_DATA__</script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const raw = $("perf-data").textContent.trim();
+if (raw[0] !== "{") {
+  document.querySelector("main").textContent = "没有数据: 这是页面模板, 请用 npc/scripts/perf_dashboard.py 生成 index.html.";
+  throw new Error("template");
+}
+if (typeof echarts === "undefined") {
+  document.querySelector("main").prepend(el0("div", "banner", "图表库 ECharts 加载失败 (cdn.jsdelivr.net)，图表无法显示。"));
+}
+function el0(tag, cls, text) { const e = document.createElement(tag); e.className = cls; e.textContent = text; return e; }
+const DATA = JSON.parse(raw);
+const RUNS = DATA.runs.map((r, i) => Object.assign(r, { idx: i }));
+const BY_SHA = Object.fromEntries(RUNS.map(r => [r.sha, r]));
+
+// ---------- 通用 ----------
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v; else if (k === "text") e.textContent = v; else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+};
+const isNum = v => typeof v === "number" && Number.isFinite(v);
+const frac = (a, b) => (isNum(a) && isNum(b) && b !== 0 ? a / b : null);
+const fmt = v => {
+  if (v == null || (typeof v === "number" && !Number.isFinite(v))) return "—";
+  if (typeof v === "boolean") return String(v);
+  if (typeof v !== "number") return String(v);
+  if (Number.isInteger(v) || Math.abs(v) >= 1e5) return Math.round(v).toLocaleString("en-US");
+  return v.toLocaleString("en-US", { maximumSignificantDigits: 5 });
+};
+// 纵轴刻度: 大数用 K / M / B, 小数位数按数据范围定, 避免范围很窄时各刻度显示成同一个数
+function axisFormatter(vals) {
+  const max = Math.max(0, ...vals.map(Math.abs));
+  if (max < 1e4) return v => +v.toPrecision(6) + "";
+  const [u, s] = max >= 1e9 ? [1e9, "B"] : max >= 1e6 ? [1e6, "M"] : [1e3, "K"];
+  const span = Math.max(...vals) - Math.min(...vals) || max;
+  const fd = Math.min(4, Math.max(0, Math.ceil(-Math.log10(span / 5 / u))));
+  return v => { const t = (v / u).toFixed(fd); return (fd ? t.replace(/\.?0+$/, "") : t) + s; };
+}
+const fmtDate = iso => {
+  if (!iso) return "";
+  const d = new Date(iso), p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+const THRESHOLD = 0.001;
+// 变化: {text, cls, sig}; dir: +1 越大越好, -1 越小越好, 0 无好坏
+function delta(a, b, dir) {
+  if (a === undefined && b !== undefined) return { text: "新增", cls: "neutral", sig: true };
+  if (b === undefined && a !== undefined) return { text: "删除", cls: "neutral", sig: true };
+  if (!isNum(a) || !isNum(b)) return a === b ? { text: "", cls: "", sig: false } : { text: "改变", cls: "neutral", sig: true };
+  if (a === b) return { text: "0", cls: "neutral", sig: false };
+  if (a === 0) return { text: (b > 0 ? "+" : "") + fmt(b - a), cls: "neutral", sig: true };
+  const rel = (b - a) / Math.abs(a), sig = Math.abs(rel) >= THRESHOLD;
+  const arrow = rel > 0 ? "▲ " : "▼ ";
+  const cls = !sig || !dir ? "neutral" : rel * dir > 0 ? "good" : "bad";
+  return { text: arrow + (rel > 0 ? "+" : "") + (rel * 100).toFixed(2) + "%", cls, sig };
+}
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const commitUrl = sha => (DATA.repo ? `https://github.com/${DATA.repo}/commit/${sha}` : null);
+
+// ---------- 数据集与状态 ----------
+const names = kind => {
+  const count = {};
+  for (const r of RUNS) for (const [n, d] of Object.entries(r.files)) if (d.kind === kind) count[n] = (count[n] || 0) + 1;
+  return Object.keys(count).sort((x, y) => count[y] - count[x] || x.localeCompare(y));
+};
+const SIM_NAMES = names("sim"), PPA_NAMES = names("ppa");
+const state = { sim: SIM_NAMES[0] || "", ppa: PPA_NAMES.includes("ppa") ? "ppa" : PPA_NAMES[0] || "", x: "order", log: false, a: null, b: null, onlyChanged: true, counter: "", norm: "raw" };
+(() => {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (SIM_NAMES.includes(h.get("sim"))) state.sim = h.get("sim");
+  if (h.get("ppa") === "" || PPA_NAMES.includes(h.get("ppa"))) state.ppa = h.get("ppa");
+  if (h.get("x") === "time") state.x = "time";
+  state.log = h.get("log") === "1";
+  const find = p => (p && RUNS.find(r => r.sha.startsWith(p))) || null;
+  state.a = find(h.get("a"))?.sha || null;
+  state.b = find(h.get("b"))?.sha || null;
+  state.counter = h.get("c") || "";
+  if (["raw", "kinstr", "cycle"].includes(h.get("n"))) state.norm = h.get("n");
+})();
+function saveHash() {
+  const h = new URLSearchParams({ sim: state.sim, ppa: state.ppa, x: state.x, log: state.log ? "1" : "0", a: (state.a || "").slice(0, 8), b: (state.b || "").slice(0, 8), c: state.counter, n: state.norm });
+  history.replaceState(null, "", "#" + h);
+}
+const S = r => r.files[state.sim];
+const P = r => r.files[state.ppa];
+const visible = () => RUNS.filter(r => S(r) || P(r));
+
+// ---------- 指标 ----------
+const C = (d, k) => d?.counters?.[k];
+const ST = (d, k) => d?.stable?.[k];
+const pct = x => (x == null ? null : x * 100);
+const M = {
+  ipc:        { label: "IPC", dir: 1, src: "sim", get: r => ST(S(r), "ipc") },
+  time:       { label: "执行时间", unit: "ms", dir: -1, src: "sim", get: r => frac(ST(S(r), "time_us"), 1000) },
+  time_fmax:  { label: "折算执行时间", unit: "ms", dir: -1, src: "both", get: r => {
+                  const cyc = ST(S(r), "cycles"), f = Math.min(S(r)?.meta?.cpu_mhz ?? Infinity, ST(P(r), "fmax_mhz") ?? Infinity);
+                  return isNum(cyc) && Number.isFinite(f) ? cyc / f / 1000 : null; } },
+  cycles:     { label: "周期数", dir: -1, src: "sim", get: r => ST(S(r), "cycles") },
+  instrs:     { label: "指令数", dir: 0, src: "sim", get: r => ST(S(r), "instrs") },
+  icache_hit: { label: "icache 命中率", unit: "%", dir: 1, src: "sim", get: r => { const x = frac(C(S(r), "icache_misses"), C(S(r), "ifu_fetched")); return x == null ? null : 100 - x * 100; } },
+  bp_acc:     { label: "分支预测准确率", unit: "%", dir: 1, src: "sim", get: r => { const x = frac(C(S(r), "bp_mispredicts"), C(S(r), "bp_branches")); return x == null ? null : 100 - x * 100; } },
+  mpki:       { label: "分支 MPKI", dir: -1, src: "sim", get: r => frac(C(S(r), "bp_mispredicts"), frac(ST(S(r), "instrs"), 1000)) },
+  raw_stall:  { label: "RAW 阻塞占比", unit: "%", dir: -1, src: "sim", get: r => pct(frac(C(S(r), "idu_raw_stall"), ST(S(r), "cycles"))) },
+  lsu_stall:  { label: "LSU 阻塞占比", unit: "%", dir: -1, src: "sim", get: r => pct(frac(C(S(r), "lsu_stall"), ST(S(r), "cycles"))) },
+  idu_empty:  { label: "前端供给不足", unit: "%", dir: -1, src: "sim", get: r => pct(frac(C(S(r), "idu_empty"), ST(S(r), "cycles"))) },
+  refill:     { label: "icache 平均缺失代价", unit: "周期", dir: -1, src: "sim", get: r => frac(C(S(r), "icache_refill_cycles"), C(S(r), "icache_misses")) },
+  load_lat:   { label: "平均读访存周期", unit: "周期", dir: -1, src: "sim", get: r => frac(C(S(r), "lsu_read_cycles"), C(S(r), "lsu_reads")) },
+  area:       { label: "总面积", unit: "µm²", dir: -1, src: "ppa", get: r => ST(P(r), "area_um2") },
+  seq_area:   { label: "时序逻辑", unit: "µm²", dir: -1, src: "ppa", get: r => ST(P(r), "seq_area_um2") },
+  fmax:       { label: "fmax", unit: "MHz", dir: 1, src: "ppa", get: r => ST(P(r), "fmax_mhz") },
+  power:      { label: "功耗", unit: "mW", dir: -1, src: "ppa", get: r => ST(P(r), "power_mw") },
+  wns:        { label: "WNS", unit: "ns", dir: 1, src: "ppa", get: r => ST(P(r), "wns_ns") },
+  mips_mm2:   { label: "MIPS / mm²", dir: 1, src: "both", get: r => {
+                  const s = S(r), f = Math.min(s?.meta?.cpu_mhz ?? Infinity, ST(P(r), "fmax_mhz") ?? Infinity);
+                  const mips = isNum(ST(s, "ipc")) && Number.isFinite(f) ? ST(s, "ipc") * f : null;
+                  return frac(mips, frac(ST(P(r), "area_um2"), 1e6)); } },
+};
+const SECTIONS = [
+  { title: "核心性能", charts: [
+    { id: "ipc", title: "IPC", formula: "stable.ipc", series: ["ipc"] },
+    { id: "time", title: "执行时间 (ms)", formula: "stable.time_us，按假定的 CPU 频率", series: ["time"], log: true },
+    { id: "time_fmax", title: "折算执行时间 (ms)", formula: "cycles ÷ min(cpu_mhz, fmax)", series: ["time_fmax"], log: true },
+    { id: "cycles", title: "周期数", formula: "stable.cycles", series: ["cycles"], log: true },
+  ] },
+  { title: "微架构", charts: [
+    { id: "icache_hit", title: "icache 命中率 (%)", formula: "1 − icache_misses ÷ ifu_fetched", series: ["icache_hit"] },
+    { id: "bp_acc", title: "分支预测准确率 (%)", formula: "1 − bp_mispredicts ÷ bp_branches", series: ["bp_acc"] },
+    { id: "mpki", title: "分支 MPKI", formula: "bp_mispredicts × 1000 ÷ instrs", series: ["mpki"] },
+    { id: "idu_empty", title: "前端供给不足 (%)", formula: "idu_empty ÷ cycles", series: ["idu_empty"] },
+    { id: "raw_stall", title: "RAW 阻塞占比 (%)", formula: "idu_raw_stall ÷ cycles", series: ["raw_stall"] },
+    { id: "lsu_stall", title: "LSU 阻塞占比 (%)", formula: "lsu_stall ÷ cycles", series: ["lsu_stall"] },
+    { id: "refill", title: "icache 平均缺失代价 (周期)", formula: "icache_refill_cycles ÷ icache_misses", series: ["refill"], log: true },
+    { id: "load_lat", title: "平均读访存周期", formula: "lsu_read_cycles ÷ lsu_reads", series: ["load_lat"], log: true },
+  ] },
+  { title: "PPA", charts: [
+    { id: "area", title: "面积 (µm²)", formula: "stable.area_um2 / seq_area_um2", series: ["area", "seq_area"], log: true },
+    { id: "fmax", title: "fmax (MHz)", formula: "stable.fmax_mhz，虚线为约束频率", series: ["fmax"], log: true, ref: "syn" },
+    { id: "power", title: "功耗 (mW)", formula: "stable.power_mw", series: ["power"], log: true },
+    { id: "wns", title: "WNS (ns)", formula: "stable.wns_ns", series: ["wns"] },
+    { id: "mips_mm2", title: "MIPS / mm²", formula: "ipc × min(cpu_mhz, fmax) ÷ area", series: ["mips_mm2"], log: true },
+  ] },
+  { title: "自定义计数器", charts: [{ id: "custom", title: "", formula: "", series: ["custom"], custom: true }] },
+];
+
+// 自定义计数器: "sim.<key>" 或 "ppa.<key>"
+function counterKeys() {
+  const sim = new Set(), ppa = new Set();
+  for (const r of RUNS) {
+    for (const [k, v] of Object.entries(S(r)?.counters || {})) if (isNum(v)) sim.add(k);
+    for (const [k, v] of Object.entries(P(r)?.counters || {})) if (isNum(v)) ppa.add(k);
+  }
+  return [...[...sim].sort().map(k => "sim." + k), ...[...ppa].sort().map(k => "ppa." + k)];
+}
+function customMetric() {
+  const [src, key] = [state.counter.slice(0, 3), state.counter.slice(4)];
+  const norm = src === "sim" ? state.norm : "raw";
+  const get = r => {
+    const v = C(src === "sim" ? S(r) : P(r), key);
+    if (norm === "kinstr") return frac(v, frac(ST(S(r), "instrs"), 1000));
+    if (norm === "cycle") return pct(frac(v, ST(S(r), "cycles")));
+    return isNum(v) ? v : null;
+  };
+  const suffix = { raw: "", kinstr: " / 千条指令", cycle: " / 周期 (%)" }[norm];
+  return { label: key + suffix, dir: 0, src, get };
+}
+const metric = id => (id === "custom" ? customMetric() : M[id]);
+
+// ---------- 条件变化与警告 ----------
+const CONDITIONS = {
+  sim: ["bench", "args", "cpu_mhz", "dev_mhz", "soc_delay_r"],
+  ppa: ["syn_mhz", "pdk", "power_toggle", "syn_flatten", "yosys_version", "ieda_version"],
+};
+// 与上一个有同名数据的 commit 相比: {sim: [...], ppa: [...], params: [...]}. 结果取决于所选数据集, renderAll 时清空缓存
+const changesCache = new Map();
+function changesOf(run) {
+  if (!changesCache.has(run.sha)) changesCache.set(run.sha, computeChanges(run));
+  return changesCache.get(run.sha);
+}
+function computeChanges(run) {
+  const out = { sim: [], ppa: [], params: [] };
+  const vis = visible(), i = vis.indexOf(run);
+  for (const [kind, pick] of [["sim", S], ["ppa", P]]) {
+    const cur = pick(run);
+    if (!cur) continue;
+    const prev = vis.slice(0, Math.max(i, 0)).reverse().find(r => pick(r));
+    if (!prev) continue;
+    if (pick(prev).schema !== cur.schema) out[kind].push(`schema: ${fmt(pick(prev).schema)} → ${fmt(cur.schema)}`);
+    for (const k of CONDITIONS[kind]) {
+      const a = pick(prev).meta?.[k], b = cur.meta?.[k];
+      if (a !== b) out[kind].push(`${k}: ${fmt(a)} → ${fmt(b)}`);
+    }
+    // 同一 schema 内冻结计数器 (非 dbg_) 的集合应相同; 不同说明是冻结前的数据, 计数器语义可能不同
+    if (kind === "sim") {
+      const keys = d => new Set(Object.keys(d.counters || {}).filter(k => !k.startsWith("dbg_")));
+      const ka = keys(pick(prev)), kb = keys(cur);
+      const added = [...kb].filter(k => !ka.has(k)), removed = [...ka].filter(k => !kb.has(k));
+      if (added.length || removed.length)
+        out.sim.push(`冻结计数器集合不同（${[...added.map(k => "+" + k), ...removed.map(k => "−" + k)].join(" ")}）`);
+    }
+    if (kind === "sim") {
+      const pa = pick(prev).params || {}, pb = cur.params || {};
+      for (const k of new Set([...Object.keys(pa), ...Object.keys(pb)])) if (pa[k] !== pb[k]) out.params.push(`${k}: ${fmt(pa[k])} → ${fmt(pb[k])}`);
+    }
+  }
+  return out;
+}
+function warningsOf(run) {
+  const w = [], s = S(run), p = P(run);
+  for (const [n, d] of Object.entries(run.files)) if (d.schema !== 1) w.push(`${n}: schema ${fmt(d.schema)}，页面按 schema 1 解析`);
+  for (const [n, why] of Object.entries(run.excluded || {})) w.push(`${n} 已手动屏蔽` + (why ? `：${why}` : ""));
+  if (s && s.meta?.result && s.meta.result !== "good_trap") w.push(`仿真结果为 ${s.meta.result}`);
+  const fmax = ST(p, "fmax_mhz"), syn = p?.meta?.syn_mhz;
+  if (isNum(fmax) && isNum(syn) && fmax < syn) w.push(`fmax ${fmt(fmax)} MHz 低于约束频率 ${syn} MHz，执行时间偏乐观`);
+  if (s && p && isNum(s.meta?.cpu_mhz) && isNum(syn) && s.meta.cpu_mhz !== syn) w.push(`假定的 CPU 频率 ${s.meta.cpu_mhz} MHz 与约束频率 ${syn} MHz 不同`);
+  const ch = changesOf(run);
+  if (ch.sim.length) w.push("仿真条件变化，不可直接比较：" + ch.sim.join("，"));
+  if (ch.ppa.length) w.push("综合条件变化，不可直接比较：" + ch.ppa.join("，"));
+  return w;
+}
+
+// ---------- 图表 ----------
+const charts = {};
+const xVal = r => (state.x === "order" ? r.short : Date.parse(r.date));
+const xs = () => (state.x === "order" ? visible() : visible().filter(r => r.date));
+
+function tooltipHtml(run, rows) {
+  const ch = changesOf(run), w = warningsOf(run);
+  let h = `<div class="tt"><div class="h"><b class="mono">${esc(run.short)}</b> · ${esc(fmtDate(run.date))}</div>`;
+  h += `<div class="s">${esc(run.subject || "")}</div>`;
+  for (const { color, name, value, d } of rows) {
+    h += `<div class="row"><span class="key" style="background:${color}"></span><span class="val">${esc(fmt(value))}</span>`
+       + `<span class="muted">${esc(name)}</span>${d && d.text ? `<span class="${d.cls}">${esc(d.text)}</span>` : ""}</div>`;
+  }
+  if (run.perf?.length) h += `<div class="note">预期：${run.perf.map(esc).join("；")}</div>`;
+  if (ch.params.length) h += `<div class="note">参数：${esc(ch.params.join("，"))}</div>`;
+  if (w.length) h += `<div class="note"><span class="warn-icon">⚠</span> ${w.map(esc).join("<br>⚠ ")}</div>`;
+  return h + "</div>";
+}
+
+function buildOption(def) {
+  const runs = xs(), colors = [css("--s1"), css("--s2")];
+  const ink = css("--ink"), ink2 = css("--ink2"), muted = css("--muted"), grid = css("--grid"), axis = css("--axis"), surface = css("--surface");
+  const metrics = def.series.map(metric);
+  const useLog = state.log && def.log && metrics.every(m => runs.every(r => { const v = m.get(r); return v == null || v > 0; }));
+  const vals = [];
+  const series = metrics.map((m, k) => {
+    const data = runs.map(r => {
+      const v = m.get(r);
+      if (v != null) vals.push(v);
+      if (state.x === "order") return v == null ? "-" : v;
+      return v == null ? null : { value: [Date.parse(r.date), v], ri: r.idx };
+    }).filter(d => d !== null);
+    return {
+      name: m.label, type: "line", data, connectNulls: true, symbol: "circle", symbolSize: 8, showSymbol: true,
+      lineStyle: { width: 2, color: colors[k] }, itemStyle: { color: colors[k], borderColor: surface, borderWidth: 2 },
+      emphasis: { scale: 1.4, focus: "none" },
+      markLine: k === 0 ? markLines(def, runs, ink2, muted) : undefined,
+    };
+  });
+  const any = vals.length > 0;
+  // 百分比接近 100 时以 100 为上限, 免得刻度出现 102%
+  const pctMax = metrics.every(m => m.unit === "%") && any && Math.max(...vals) <= 100 && Math.max(...vals) > 90 ? 100 : undefined;
+  return {
+    animationDuration: 300,
+    grid: { left: 4, right: 16, top: metrics.length > 1 ? 40 : 20, bottom: 4, containLabel: true },
+    legend: metrics.length > 1 ? { top: 0, left: 0, icon: "rect", itemWidth: 14, itemHeight: 2, textStyle: { color: ink2, fontSize: 11 } } : undefined,
+    xAxis: state.x === "order"
+      ? { type: "category", data: runs.map(r => r.short), boundaryGap: true, axisLine: { lineStyle: { color: axis } }, axisTick: { show: false },
+          axisLabel: { color: muted, fontFamily: "monospace", fontSize: 11, hideOverlap: true } }
+      : { type: "time", axisLine: { lineStyle: { color: axis } }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true }, splitLine: { show: false } },
+    yAxis: { type: useLog ? "log" : "value", scale: true, max: useLog ? undefined : pctMax, splitLine: { lineStyle: { color: grid } },
+             axisLabel: { color: muted, fontSize: 11, formatter: axisFormatter(vals) } },
+    tooltip: {
+      trigger: "axis", confine: true, backgroundColor: surface, borderColor: css("--border"), textStyle: { color: ink },
+      axisPointer: { type: "line", lineStyle: { color: axis } }, padding: [8, 10],
+      formatter: ps => {
+        ps = [].concat(ps);
+        if (!ps.length) return "";
+        const run = state.x === "order" ? runs[ps[0].dataIndex] : RUNS[ps[0].data.ri];
+        const rows = ps.map(p => {
+          const m = metrics[p.seriesIndex], v = m.get(run), vis = visible();
+          const prev = vis.slice(0, vis.indexOf(run)).reverse().find(r => m.get(r) != null);
+          return { color: colors[p.seriesIndex], name: m.label + (m.unit ? ` (${m.unit})` : ""), value: v, d: prev ? delta(m.get(prev), v, m.dir) : null };
+        }).filter(r => r.value != null);
+        return rows.length ? tooltipHtml(run, rows) : "";
+      },
+    },
+    graphic: any ? [] : [{ type: "text", left: "center", top: "middle", style: { text: "没有数据", fill: muted, fontSize: 13 } }],
+    series,
+  };
+}
+
+function markLines(def, runs, ink2, muted) {
+  const data = [], shown = new Set(runs.map(r => r.sha));
+  const src = new Set(def.series.map(id => metric(id).src));
+  for (const r of runs) {
+    const ch = changesOf(r);
+    if (((src.has("sim") || src.has("both")) && ch.sim.length) || ((src.has("ppa") || src.has("both")) && ch.ppa.length))
+      data.push({ xAxis: xVal(r), lineStyle: { color: muted, type: [2, 3], width: 1 }, label: { formatter: "条件变化", color: muted, fontSize: 10, position: "insideEndTop" } });
+  }
+  for (const [sha, name, color] of [[state.a, "A", muted], [state.b, "B", ink2]])
+    if (sha && shown.has(sha)) data.push({ xAxis: xVal(BY_SHA[sha]), lineStyle: { color, type: "dashed", width: 1 }, label: { formatter: name, color, fontSize: 11, fontWeight: 600, position: "end" } });
+  if (def.ref === "syn") {
+    const syn = [...runs].reverse().map(r => P(r)?.meta?.syn_mhz).find(isNum);
+    if (syn) data.push({ yAxis: syn, lineStyle: { color: muted, type: "dashed", width: 1 }, label: { formatter: `约束 ${syn} MHz`, color: muted, fontSize: 10, position: "insideEndTop" } });
+  }
+  return { silent: true, symbol: ["none", "none"], animation: false, data };
+}
+
+function buildSections() {
+  for (const [id, { chart, observer }] of Object.entries(charts)) { observer.disconnect(); chart.dispose(); delete charts[id]; }
+  const root = $("sections");
+  root.textContent = "";
+  for (const sec of SECTIONS) {
+    const grid = el("div", { class: "grid" });
+    root.append(el("h2", { text: sec.title }), grid);
+    for (const def of sec.charts) {
+      const card = el("div", { class: "card" });
+      const title = el("h3", { text: def.title }), formula = el("div", { class: "formula", text: def.formula });
+      card.append(title, formula);
+      if (def.custom) {
+        const sel = el("select", { "aria-label": "计数器" });
+        const keys = counterKeys();
+        for (const k of keys) sel.append(el("option", { value: k, text: k }));
+        if (!keys.includes(state.counter)) state.counter = keys[0] || "";
+        sel.value = state.counter;
+        const norm = el("select", { "aria-label": "归一化" });
+        for (const [v, t] of [["raw", "原始值"], ["kinstr", "每千条指令"], ["cycle", "占周期比例 (%)"]]) norm.append(el("option", { value: v, text: t }));
+        norm.value = state.norm;
+        const sync = () => {
+          title.textContent = state.counter || "没有计数器";
+          formula.textContent = state.counter.startsWith("ppa.") ? "PPA 计数器，只显示原始值" : { raw: "原始值", kinstr: "÷ (instrs ÷ 1000)", cycle: "÷ cycles" }[state.norm];
+          norm.disabled = state.counter.startsWith("ppa.");
+        };
+        sel.onchange = () => { state.counter = sel.value; sync(); renderCharts(); saveHash(); };
+        norm.onchange = () => { state.norm = norm.value; sync(); renderCharts(); saveHash(); };
+        sync();
+        card.append(el("div", { class: "controls" }, sel, norm));
+      }
+      const box = el("div", { class: "chart" });
+      card.append(box);
+      grid.append(card);
+      if (typeof echarts === "undefined") continue; // 表格照常显示
+      const chart = echarts.init(box, null, { renderer: "svg" });
+      chart.getZr().on("click", e => {
+        const pt = [e.offsetX, e.offsetY];
+        if (!chart.containPixel("grid", pt)) return;
+        const x = chart.convertFromPixel({ gridIndex: 0 }, pt)[0], runs = xs();
+        let run;
+        if (state.x === "order") run = runs[Math.round(x)];
+        else run = runs.reduce((best, r) => (!best || Math.abs(Date.parse(r.date) - x) < Math.abs(Date.parse(best.date) - x) ? r : best), null);
+        if (run) select(run.sha);
+      });
+      const observer = new ResizeObserver(() => chart.resize());
+      observer.observe(box);
+      charts[def.id] = { chart, def, observer };
+    }
+  }
+}
+function renderCharts() {
+  for (const { chart, def } of Object.values(charts)) chart.setOption(buildOption(def), true);
+}
+
+// ---------- 选择与对比 ----------
+function select(sha) {
+  if (sha === state.b) return;
+  state.a = state.b;
+  state.b = sha;
+  renderSelection();
+}
+function defaultSelection() {
+  const vis = visible();
+  if (!state.b || !BY_SHA[state.b]) state.b = vis.at(-1)?.sha || null;
+  if (!state.a || !BY_SHA[state.a] || state.a === state.b) state.a = vis.at(-2)?.sha || null;
+}
+
+function renderTiles() {
+  const root = $("tiles"), a = BY_SHA[state.a], b = BY_SHA[state.b];
+  root.textContent = "";
+  if (!b) return;
+  for (const id of ["ipc", "time", "time_fmax", "icache_hit", "bp_acc", "area", "fmax", "power"]) {
+    const m = M[id], vb = m.get(b), va = a ? m.get(a) : undefined;
+    if (vb == null) continue;
+    const d = a && va != null ? delta(va, vb, m.dir) : null;
+    root.append(el("div", { class: "tile" },
+      el("div", { class: "k", text: m.label + (m.unit ? ` (${m.unit})` : "") }),
+      el("div", { class: "v", text: fmt(vb) }),
+      el("div", { class: "d " + (d ? d.cls : "muted"), text: d ? `${d.text || "0"} 相对 A` : "B 的数值" })));
+  }
+}
+
+function commitCard(run, tag) {
+  if (!run) return el("div", { class: "commit muted", text: `未选择 ${tag}` });
+  const url = commitUrl(run.sha);
+  const head = el("div", {}, el("span", { class: "badge" + (tag === "A" ? " a" : ""), text: tag }), " ",
+    url ? el("a", { href: url, class: "mono", text: run.short }) : el("span", { class: "mono", text: run.short }),
+    el("span", { class: "muted", text: " · " + fmtDate(run.date) }));
+  const card = el("div", { class: "commit" }, head, el("pre", { text: run.message || run.subject || "" }));
+  const w = warningsOf(run);
+  if (w.length) {
+    const ul = el("ul", { class: "warns" });
+    for (const t of w) ul.append(el("li", {}, el("span", { class: "warn-icon", text: "⚠ " }), t));
+    card.append(ul);
+  }
+  return card;
+}
+
+const STABLE_DIR = { cycles: -1, instrs: 0, ipc: 1, time_us: -1, area_um2: -1, seq_area_um2: -1, fmax_mhz: 1, wns_ns: 1, tns_ns: 1, power_mw: -1 };
+function renderCompare() {
+  const a = BY_SHA[state.a], b = BY_SHA[state.b];
+  $("commits").replaceChildren(commitCard(a, "A"), commitCard(b, "B"));
+  const table = $("cmp-table");
+  table.textContent = "";
+  if (!a || !b) return;
+  table.append(el("thead", {}, el("tr", {}, el("th", { text: "字段" }), el("th", { class: "num", text: "A " + a.short }),
+    el("th", { class: "num", text: "B " + b.short }), el("th", { class: "num", text: "变化" }))));
+  const body = el("tbody");
+  table.append(body);
+  const section = (title, rows) => {
+    const shown = rows.filter(r => !state.onlyChanged || r.d.sig);
+    body.append(el("tr", { class: "sec" }, el("td", { colspan: "4", text: `${title}（${shown.length} / ${rows.length}）` })));
+    for (const { key, va, vb, d } of shown)
+      body.append(el("tr", {}, el("td", { class: "mono", text: key }), el("td", { class: "num", text: fmt(va) }),
+        el("td", { class: "num", text: fmt(vb) }), el("td", { class: "num " + d.cls, text: d.text })));
+  };
+  section(`汇总指标（仿真 ${state.sim || "—"}，PPA ${state.ppa || "—"}）`, Object.values(M).map(m => {
+    const va = m.get(a) ?? undefined, vb = m.get(b) ?? undefined;
+    return { key: m.label + (m.unit ? ` (${m.unit})` : ""), va, vb, d: delta(va, vb, m.dir) };
+  }).filter(r => r.va !== undefined || r.vb !== undefined));
+  const files = [...new Set([...Object.keys(a.files), ...Object.keys(b.files)])].sort();
+  for (const name of files) {
+    const fa = a.files[name] || {}, fb = b.files[name] || {};
+    for (const part of ["stable", "counters", "params", "meta"]) {
+      const pa = fa[part] || {}, pb = fb[part] || {};
+      const keys = [...new Set([...Object.keys(pa), ...Object.keys(pb)])];
+      if (!keys.length) continue;
+      section(`${name}.${part}`, keys.map(k => ({ key: k, va: pa[k], vb: pb[k],
+        d: delta(pa[k], pb[k], part === "stable" ? STABLE_DIR[k] || 0 : 0) })));
+    }
+  }
+}
+
+function renderRunsTable() {
+  const table = $("runs-table");
+  table.textContent = "";
+  const cols = ["ipc", "time", "time_fmax", "icache_hit", "bp_acc", "area", "fmax", "power"];
+  table.append(el("thead", {}, el("tr", {}, el("th", { text: "" }), el("th", { text: "commit" }), el("th", { text: "日期" }),
+    el("th", { text: "说明" }), ...cols.map(id => el("th", { class: "num", text: M[id].label + (M[id].unit ? ` (${M[id].unit})` : "") })),
+    el("th", { text: "提示" }))));
+  const body = el("tbody");
+  for (const r of [...visible()].reverse()) {
+    const tag = r.sha === state.a ? "A" : r.sha === state.b ? "B" : "";
+    const url = commitUrl(r.sha), w = warningsOf(r);
+    const tr = el("tr", { class: "click" + (tag ? " selected" : ""), tabindex: "0" },
+      el("td", {}, tag ? el("span", { class: "badge" + (tag === "A" ? " a" : ""), text: tag }) : null),
+      el("td", { class: "mono" }, url ? el("a", { href: url, text: r.short }) : r.short),
+      el("td", { class: "muted", text: fmtDate(r.date) }),
+      el("td", { class: "wrap", text: r.subject + (r.perf?.length ? `（预期：${r.perf.join("；")}）` : "") }),
+      ...cols.map(id => el("td", { class: "num", text: fmt(M[id].get(r)) })),
+      el("td", { title: w.join("\n") }, w.length ? el("span", {}, el("span", { class: "warn-icon", text: "⚠ " }), `${w.length} 项`) : ""));
+    tr.onclick = e => { if (e.target.tagName !== "A") select(r.sha); };
+    tr.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(r.sha); } };
+    body.append(tr);
+  }
+  table.append(body);
+}
+
+function fillSelect(sel, items, value) {
+  sel.textContent = "";
+  for (const [v, t] of items) sel.append(el("option", { value: v, text: t }));
+  sel.value = value ?? "";
+}
+function renderSelection() {
+  const items = [...visible()].reverse().map(r => [r.sha, `${r.short}  ${r.subject || ""}`]);
+  fillSelect($("sel-a"), items, state.a);
+  fillSelect($("sel-b"), items, state.b);
+  renderTiles();
+  renderCompare();
+  renderRunsTable();
+  renderCharts();
+  saveHash();
+}
+function renderAll() {
+  changesCache.clear();
+  defaultSelection();
+  const vis = visible();
+  const schemas = new Set(RUNS.flatMap(r => Object.values(r.files).map(d => d.schema)));
+  const msgs = [];
+  if (!vis.length) msgs.push("所选数据集没有任何数据。");
+  if ([...schemas].some(s => s !== 1)) msgs.push(`归档中出现了 schema ${[...schemas].filter(s => s !== 1).join(", ")} 的数据，页面按 schema 1 解析，相关指标可能缺失。`);
+  const unordered = RUNS.filter(r => r.order == null).length;
+  if (unordered) msgs.push(`${unordered} 个 commit 不在 ${DATA.order_ref} 的 first-parent 历史上，排在最后。`);
+  const excl = RUNS.flatMap(r => Object.entries(r.excluded || {}).map(([n, why]) => `${r.short} ${n}` + (why ? `（${why}）` : "")));
+  if (excl.length) msgs.push(`已手动屏蔽 ${excl.length} 份数据，不参与绘图与对比：${excl.join("；")}。`);
+  $("banner").textContent = msgs.join(" ");
+  for (const b of document.querySelectorAll(".seg button")) b.setAttribute("aria-pressed", String(b.dataset.x === state.x));
+  $("f-log").checked = state.log;
+  buildSections();
+  renderSelection();
+}
+
+// ---------- 初始化 ----------
+$("meta").textContent = `${RUNS.length} 个 commit · 数据 ${DATA.data_ref}@${(DATA.data_commit || "").slice(0, 8)} · 生成于 ${fmtDate(DATA.generated)}`;
+fillSelect($("f-sim"), [...SIM_NAMES.map(n => [n, n]), ["", "(无)"]], state.sim);
+fillSelect($("f-ppa"), [...PPA_NAMES.map(n => [n, n]), ["", "(无)"]], state.ppa);
+$("f-sim").onchange = e => { state.sim = e.target.value; renderAll(); };
+$("f-ppa").onchange = e => { state.ppa = e.target.value; renderAll(); };
+$("f-log").onchange = e => { state.log = e.target.checked; renderCharts(); saveHash(); };
+for (const b of document.querySelectorAll(".seg button")) b.onclick = () => { state.x = b.dataset.x; renderAll(); };
+$("sel-a").onchange = e => { state.a = e.target.value; renderSelection(); };
+$("sel-b").onchange = e => { state.b = e.target.value; renderSelection(); };
+$("swap").onclick = () => { [state.a, state.b] = [state.b, state.a]; renderSelection(); };
+$("only-changed").onchange = e => { state.onlyChanged = e.target.checked; renderCompare(); };
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderCharts);
+renderAll();
+</script>
+</body>
+</html>

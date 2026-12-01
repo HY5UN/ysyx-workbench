@@ -1,19 +1,22 @@
+# [暂停维护] 目前只使用 perf-cloud.yml. 已停用 push 触发, 仅保留手动触发; 后续对 perf-cloud.yml
+# 与 .github/scripts/ 的改动不保证同步到这里, 恢复使用前需要先核对. 恢复时取消下方 push 段的注释.
+#
 # 每次 push 到 master 时在自托管 runner 上运行 make perf-sim (默认 microbench test) 与 make perf-ppa,
 # 结果归档到 perf-data 分支, 并在 job summary 中与最近一个有数据的祖先 commit 对比.
 # 耗时长的 benchmark 在 GitHub 托管的 runner 上运行, 见 perf-cloud.yml.
-name: perf
+name: perf (paused)
 
 on:
-  push:
-    branches: [master]
-    paths:
-      - "npc/**"
-      - "!npc/resource/**"
-      - "abstract-machine/**"
-      - "patch/**"
-      - "ysyxSoC"
-      - ".github/workflows/perf.yml"
-      - ".github/scripts/**"
+  # push:
+  #   branches: [master]
+  #   paths:
+  #     - "npc/**"
+  #     - "!npc/resource/**"
+  #     - "abstract-machine/**"
+  #     - "patch/**"
+  #     - "ysyxSoC"
+  #     - ".github/workflows/perf.yml"
+  #     - ".github/scripts/**"
   workflow_dispatch:
     inputs:
       cases:

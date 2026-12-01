@@ -33,6 +33,11 @@ if [ -n "$note" ]; then
     printf '%s\n' "$note" | sed 's/^/- /'; echo; } >> "$summary"
 fi
 
+# <commit> <name>: 归档中该数据是否被手动屏蔽 (标记文件见 npc/doc/perf-ci.md 4.2)
+excluded() {
+  [ -e "$data/runs/$1/excluded" ] || [ -e "$data/runs/$1/$2.excluded" ]
+}
+
 # 同一 commit 的 PPA 数据, 用于检查仿真假定的频率: 本次产生的优先, 否则用已归档的
 # (云端 workflow 不做 PPA, 自托管 runner 通常已先归档了 ppa.json)
 ppa_ref=
@@ -56,11 +61,16 @@ for name in $names; do
     fi
     continue
   fi
-  # 基线: 沿第一父提交向上找最近一个有同名数据的 commit
+  # 基线: 沿第一父提交向上找最近一个有同名数据且未被手动屏蔽的 commit
   opts=()
   for c in $(git rev-list --first-parent --skip=1 --max-count=200 "$GITHUB_SHA"); do
-    if [ -f "$data/runs/$c/$name.json" ]; then opts=(--base "$data/runs/$c/$name.json"); break; fi
+    if [ -f "$data/runs/$c/$name.json" ] && ! excluded "$c" "$name"; then opts=(--base "$data/runs/$c/$name.json"); break; fi
   done
+  if excluded "$GITHUB_SHA" "$name"; then
+    echo "> [!NOTE]" >> "$summary"
+    echo "> 本 commit 的 $name 已被手动屏蔽, 重新归档后仍不显示在 dashboard 中; 数据正常时删除 \`runs/$GITHUB_SHA/\` 中的 \`excluded\` / \`$name.excluded\` 取消" >> "$summary"
+    echo >> "$summary"
+  fi
   if [[ $name == sim-* && -n $ppa_ref ]]; then opts+=(--ppa "$ppa_ref"); fi
   python3 npc/scripts/perf_report.py "$f" "${opts[@]}" >> "$summary"
 
@@ -85,6 +95,7 @@ git -C "$data" "${ci_git[@]}" commit -q -m "perf: $(git log -1 --format='%h %s' 
 for i in 1 2 3 4 5; do
   if git -C "$data" "${auth[@]}" push -q origin "HEAD:refs/heads/$ARCHIVE_BRANCH"; then
     echo "已归档到 $ARCHIVE_BRANCH:runs/$GITHUB_SHA/"
+    echo "archived=1" >> "${GITHUB_OUTPUT:-/dev/null}" # perf-cloud.yml 据此决定是否重新部署 dashboard
     exit 0
   fi
   echo "推送被拒 (第 $i 次), 变基到远端最新后重试"
