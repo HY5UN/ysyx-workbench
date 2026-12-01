@@ -48,7 +48,8 @@ make perf BENCH=... ARGS=...                                  # 依次执行以�
 | `sim` | 恢复上述缓存，逐项 `make perf-sim`，上传 artifact `data-sim`。`microbench:train` 约 30 分钟 |
 | `ppa` | 与上面并行。还原 yosys-sta，下载 iEDA / PDK（4.5），`make perf-ppa`，上传 `data-ppa` 和 `ppa-reports` |
 | `report` | `if: always()`，下载 `data-*` 后运行 `report.sh` |
-| `dashboard` | `report` 推送了新归档（输出 `archived=1`）或手动触发时勾选 `dashboard_only` 时运行，生成并部署趋势页面，见 4.3 |
+| `dashboard` | `report` 推送了新归档（输出 `archived=1`）或手动触发时勾选 `dashboard_only` 时运行，生成趋势页面并上传为 artifact `github-pages`，见 4.3 |
+| `deploy` | `dashboard` 成功后用 `actions/deploy-pages` 部署到 Pages。单独成一个 job：与上传在同一 job 时，部署偶尔查不到刚上传的 artifact |
 
 - 每个 job 上限 6 小时；单个 benchmark 必须在其内跑完，更长的只能放到自托管 runner（上限 5 天）。
 - 缓存（Actions → Caches）：`ysyxsoc-verilog-<gitlink>`、`oss-cad-suite-<tag>`、`mill-npc-<构建文件哈希>`。7 天未用或总量超 10 GB 时被清理；要强制重新生成 ysyxSoC Verilog，删除对应缓存即可。

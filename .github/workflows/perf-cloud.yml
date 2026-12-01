@@ -321,7 +321,9 @@ jobs:
 
   # 由 perf-data 的全部归档生成趋势页面并部署到 GitHub Pages. 在同一次 run 里接在归档之后:
   # report.sh 用 github.token 推送, 这种推送不会触发其他 workflow.
-  # 需要 always(): sim 或 ppa 失败时另一方的数据照常归档, 页面也应更新
+  # 需要 always(): sim 或 ppa 失败时另一方的数据照常归档, 页面也应更新.
+  # 生成与部署分为两个 job: deploy-pages 在上传 artifact 的同一秒内查询时, 偶尔还查不到刚上传的 artifact
+  # (报 "No artifacts named github-pages"); 分开后部署 job 启动要十几秒, 足以避开.
   dashboard:
     needs: report
     if: >-
@@ -330,15 +332,6 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    # 与其他部署依次进行; 每次都读取最新的 perf-data, 最后一次部署总包含全部数据
-    concurrency:
-      group: pages
-      cancel-in-progress: false
     steps:
       - name: Checkout
         run: |
@@ -362,6 +355,20 @@ jobs:
         with:
           path: ${{ runner.temp }}/dashboard
 
+  deploy:
+    needs: dashboard
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    # 与其他部署依次进行; 生成时都读取最新的 perf-data, 最后一次部署包含全部数据
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
       - name: Deploy
         id: deploy
-        uses: actions/deploy-pages@v5 # v4 报告找不到本 run 上传的 github-pages artifact; 官方 Pages 模板已改用 v5
+        uses: actions/deploy-pages@v5
