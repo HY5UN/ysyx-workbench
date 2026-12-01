@@ -357,6 +357,8 @@ jobs:
 
   deploy:
     needs: dashboard
+    # 不能用默认的 success(): 它也检查间接依赖, dashboard_only 时 soc / sim / ppa / report 均为 skipped
+    if: always() && needs.dashboard.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       pages: write
