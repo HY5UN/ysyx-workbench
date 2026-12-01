@@ -364,4 +364,4 @@ jobs:
 
       - name: Deploy
         id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5 # v4 报告找不到本 run 上传的 github-pages artifact; 官方 Pages 模板已改用 v5
