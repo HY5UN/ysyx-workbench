@@ -3,6 +3,8 @@
 One Student One Chip (ysyx) workbench: a RISC-V processor written in Chisel, together with the
 reference emulator, the bare-metal runtime, and the applications used to verify it.
 
+**Performance dashboard:** <https://hy5un.github.io/ysyx-workbench/>
+
 ## Directory layout
 
 ```

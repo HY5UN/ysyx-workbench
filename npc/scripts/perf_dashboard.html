@@ -67,13 +67,13 @@ button:hover { background: var(--hover); }
 .card .chart { height: 220px; margin-top: 4px; }
 .card .controls { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 
-.tt { font-size: 12.5px; max-width: 320px; white-space: normal; }
+.tt { font-size: 12px; max-width: 300px; white-space: normal; }
 .tt .h { color: var(--ink2); }
 .tt .s { margin: 2px 0 6px; }
 .tt .row { display: flex; align-items: baseline; gap: 6px; }
 .tt .key { display: inline-block; width: 12px; height: 2px; border-radius: 1px; flex: none; transform: translateY(-3px); }
 .tt .val { font-weight: 600; }
-.tt .note { margin-top: 6px; color: var(--ink2); }
+.tt .note { margin-top: 4px; color: var(--ink2); }
 
 .cmp-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 12px; }
 .commits { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; margin-bottom: 12px; }
@@ -87,7 +87,7 @@ table { border-collapse: collapse; width: 100%; font-size: 13px; }
 th, td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--grid); white-space: nowrap; }
 th { color: var(--ink2); font-weight: 500; position: sticky; top: 0; background: var(--surface); }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-td.wrap { white-space: normal; min-width: 200px; }
+td.wrap { white-space: pre-line; min-width: 200px; }
 tr.sec td { font-weight: 600; background: var(--band); }
 tbody tr.click { cursor: pointer; }
 tbody tr.click:hover { background: var(--hover); }
@@ -360,20 +360,18 @@ function warningsOf(run) {
 
 // ---------- 图表 ----------
 const charts = {};
-const xVal = r => (state.x === "order" ? r.short : Date.parse(r.date));
+// 按 commit 排列时用类目下标定位标记线: 用短哈希定位时, 形如 "9e244780" 的哈希会被 ECharts 当成数字, 线画不出来
+const xVal = (r, runs) => (state.x === "order" ? runs.indexOf(r) : Date.parse(r.date));
 const xs = () => (state.x === "order" ? visible() : visible().filter(r => r.date));
 
 function tooltipHtml(run, rows) {
-  const ch = changesOf(run), w = warningsOf(run);
   let h = `<div class="tt"><div class="h"><b class="mono">${esc(run.short)}</b> · ${esc(fmtDate(run.date))}</div>`;
   h += `<div class="s">${esc(run.subject || "")}</div>`;
   for (const { color, name, value, d } of rows) {
     h += `<div class="row"><span class="key" style="background:${color}"></span><span class="val">${esc(fmt(value))}</span>`
        + `<span class="muted">${esc(name)}</span>${d && d.text ? `<span class="${d.cls}">${esc(d.text)}</span>` : ""}</div>`;
   }
-  if (run.perf?.length) h += `<div class="note">预期：${run.perf.map(esc).join("；")}</div>`;
-  if (ch.params.length) h += `<div class="note">参数：${esc(ch.params.join("，"))}</div>`;
-  if (w.length) h += `<div class="note"><span class="warn-icon">⚠</span> ${w.map(esc).join("<br>⚠ ")}</div>`;
+  for (const p of run.perf || []) h += `<div class="note">Perf: ${esc(p)}</div>`;
   return h + "</div>";
 }
 
@@ -411,7 +409,14 @@ function buildOption(def) {
     yAxis: { type: useLog ? "log" : "value", scale: true, max: useLog ? undefined : pctMax, splitLine: { lineStyle: { color: grid } },
              axisLabel: { color: muted, fontSize: 11, formatter: axisFormatter(vals) } },
     tooltip: {
-      trigger: "axis", confine: true, backgroundColor: surface, borderColor: css("--border"), textStyle: { color: ink },
+      // 放在图表区上方 (上方放不下时在下方), 不遮挡折线
+      trigger: "axis", appendToBody: true, transitionDuration: 0, position: (point, _p, _dom, _rect, size) => {
+        const box = charts[def.id]?.chart.getDom().getBoundingClientRect(), [w, h] = size.contentSize;
+        if (!box) return point;
+        const x = Math.max(8 - box.left, Math.min(point[0] - w / 2, innerWidth - 8 - box.left - w));
+        return [x, box.top - h - 8 >= 0 ? -h - 8 : box.height + 8];
+      },
+      backgroundColor: surface, borderColor: css("--border"), textStyle: { color: ink },
       axisPointer: { type: "line", lineStyle: { color: axis } }, padding: [8, 10],
       formatter: ps => {
         ps = [].concat(ps);
@@ -436,10 +441,10 @@ function markLines(def, runs, ink2, muted) {
   for (const r of runs) {
     const ch = changesOf(r);
     if (((src.has("sim") || src.has("both")) && ch.sim.length) || ((src.has("ppa") || src.has("both")) && ch.ppa.length))
-      data.push({ xAxis: xVal(r), lineStyle: { color: muted, type: [2, 3], width: 1 }, label: { formatter: "条件变化", color: muted, fontSize: 10, position: "insideEndTop" } });
+      data.push({ xAxis: xVal(r, runs), lineStyle: { color: muted, type: [2, 3], width: 1 }, label: { formatter: "条件变化", color: muted, fontSize: 10, position: "insideEndTop" } });
   }
   for (const [sha, name, color] of [[state.a, "A", muted], [state.b, "B", ink2]])
-    if (sha && shown.has(sha)) data.push({ xAxis: xVal(BY_SHA[sha]), lineStyle: { color, type: "dashed", width: 1 }, label: { formatter: name, color, fontSize: 11, fontWeight: 600, position: "end" } });
+    if (sha && shown.has(sha)) data.push({ xAxis: xVal(BY_SHA[sha], runs), lineStyle: { color, type: "dashed", width: 1 }, label: { formatter: name, color, fontSize: 11, fontWeight: 600, position: "end" } });
   if (def.ref === "syn") {
     const syn = [...runs].reverse().map(r => P(r)?.meta?.syn_mhz).find(isNum);
     if (syn) data.push({ yAxis: syn, lineStyle: { color: muted, type: "dashed", width: 1 }, label: { formatter: `约束 ${syn} MHz`, color: muted, fontSize: 10, position: "insideEndTop" } });
@@ -525,7 +530,7 @@ function renderTiles() {
     root.append(el("div", { class: "tile" },
       el("div", { class: "k", text: m.label + (m.unit ? ` (${m.unit})` : "") }),
       el("div", { class: "v", text: fmt(vb) }),
-      el("div", { class: "d " + (d ? d.cls : "muted"), text: d ? `${d.text || "0"} 相对 A` : "B 的数值" })));
+      el("div", { class: "d " + (d ? d.cls : "muted"), text: d ? d.text || "0" : "" })));
   }
 }
 
@@ -595,7 +600,7 @@ function renderRunsTable() {
       el("td", {}, tag ? el("span", { class: "badge" + (tag === "A" ? " a" : ""), text: tag }) : null),
       el("td", { class: "mono" }, url ? el("a", { href: url, text: r.short }) : r.short),
       el("td", { class: "muted", text: fmtDate(r.date) }),
-      el("td", { class: "wrap", text: r.subject + (r.perf?.length ? `（预期：${r.perf.join("；")}）` : "") }),
+      el("td", { class: "wrap", text: [r.subject, ...(r.perf || []).map(p => "Perf: " + p)].join("\n") }),
       ...cols.map(id => el("td", { class: "num", text: fmt(M[id].get(r)) })),
       el("td", { title: w.join("\n") }, w.length ? el("span", {}, el("span", { class: "warn-icon", text: "⚠ " }), `${w.length} 项`) : ""));
     tr.onclick = e => { if (e.target.tagName !== "A") select(r.sha); };
@@ -630,8 +635,6 @@ function renderAll() {
   if ([...schemas].some(s => s !== 1)) msgs.push(`归档中出现了 schema ${[...schemas].filter(s => s !== 1).join(", ")} 的数据，页面按 schema 1 解析，相关指标可能缺失。`);
   const unordered = RUNS.filter(r => r.order == null).length;
   if (unordered) msgs.push(`${unordered} 个 commit 不在 ${DATA.order_ref} 的 first-parent 历史上，排在最后。`);
-  const excl = RUNS.flatMap(r => Object.entries(r.excluded || {}).map(([n, why]) => `${r.short} ${n}` + (why ? `（${why}）` : "")));
-  if (excl.length) msgs.push(`已手动屏蔽 ${excl.length} 份数据，不参与绘图与对比：${excl.join("；")}。`);
   $("banner").textContent = msgs.join(" ");
   for (const b of document.querySelectorAll(".seg button")) b.setAttribute("aria-pressed", String(b.dataset.x === state.x));
   $("f-log").checked = state.log;
