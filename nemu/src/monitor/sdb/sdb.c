@@ -77,6 +77,7 @@ static int cmd_si(char *args)
   return 0;
 }
 
+extern void isa_csr_display();
 static int cmd_info(char *args)
 {
   char *subcmd = strtok(NULL, " ");
@@ -92,6 +93,9 @@ static int cmd_info(char *args)
   else if (strcmp(subcmd, "w") == 0)
   {
     wp_display();
+  }
+  else if(strcmp(subcmd,"csr")==0){
+    isa_csr_display();
   }
   else
   {
@@ -146,7 +150,7 @@ static int cmd_p(char *args)
   bool success = true;
 
   // 测试
-   test_expr(&success);
+  //  test_expr(&success);
 
   word_t result = expr(args, &success);
   if (success)

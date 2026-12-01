@@ -5,18 +5,26 @@
 
 #if !defined(__ISA_NATIVE__) || defined(__NATIVE_USE_KLIB__)
 
+// Output sink shared by printf (streams to putch) and vsnprintf (writes a buffer).
+// printf must not keep a large buffer on the stack: callers such as RT-Thread
+// threads may run on small stacks (e.g. 2KB main thread).
+typedef struct
+{
+  char *buf;
+  size_t size;
+  size_t n;
+  int to_console;
+} out_t;
+
+static int vformat(out_t *o, const char *fmt, va_list ap);
+
 int printf(const char *fmt, ...)
 {
-  size_t buf_size = 2048;
-  char buf[buf_size];
+  out_t o = {.buf = NULL, .size = 0, .n = 0, .to_console = 1};
   va_list ap;
   va_start(ap, fmt);
-  int ret = vsnprintf(buf, buf_size, fmt, ap);
+  int ret = vformat(&o, fmt, ap);
   va_end(ap);
-  for (char *i = buf; *i; i++)
-  {
-    putch(*i);
-  }
   return ret;
 }
 
@@ -42,22 +50,31 @@ int snprintf(char *out, size_t n, const char *fmt, ...)
   va_end(ap);
   return ret;
 }
-static void putc_bounded(char *out, size_t size, size_t *n, char c)
+static void out_char(out_t *o, char c)
 {
-  if (out && *n + 1 < size)
-    out[*n] = c;
-  (*n)++;
+  if (o->to_console)
+    putch(c);
+  else if (o->buf && o->n + 1 < o->size)
+    o->buf[o->n] = c;
+  o->n++;
 }
 
 int vsnprintf(char *out, size_t size, const char *fmt, va_list ap)
 {
-  size_t n = 0;
+  out_t o = {.buf = out, .size = size, .n = 0, .to_console = 0};
+  int ret = vformat(&o, fmt, ap);
+  if (out && size > 0)
+    out[o.n < size - 1 ? o.n : size - 1] = '\0';
+  return ret;
+}
 
+static int vformat(out_t *o, const char *fmt, va_list ap)
+{
   while (*fmt)
   {
     if (*fmt != '%')
     {
-      putc_bounded(out, size, &n, *fmt++);
+      out_char(o, *fmt++);
       continue;
     }
     fmt++;
@@ -81,7 +98,7 @@ int vsnprintf(char *out, size_t size, const char *fmt, va_list ap)
       if (!str)
         str = "(null)";
       while (*str)
-        putc_bounded(out, size, &n, *str++);
+        out_char(o, *str++);
       break;
     }
     case 'd':
@@ -101,14 +118,14 @@ int vsnprintf(char *out, size_t size, const char *fmt, va_list ap)
       while (i < width)
         tmp[i++] = (char)(zero_pad ? '0' : ' ');
       if (neg)
-        putc_bounded(out, size, &n, '-');
+        out_char(o, '-');
       while (i > 0)
-        putc_bounded(out, size, &n, tmp[--i]);
+        out_char(o, tmp[--i]);
       break;
     }
     case 'c':
     {
-      putc_bounded(out, size, &n, (char)va_arg(ap, int));
+      out_char(o, (char)va_arg(ap, int));
       break;
     }
     case 'x':
@@ -129,7 +146,7 @@ int vsnprintf(char *out, size_t size, const char *fmt, va_list ap)
       while (i < width)
         tmp[i++] = (char)(zero_pad ? '0' : ' ');
       while (i > 0)
-        putc_bounded(out, size, &n, tmp[--i]);
+        out_char(o, tmp[--i]);
       break;
     }
     case 'p':
@@ -147,10 +164,10 @@ int vsnprintf(char *out, size_t size, const char *fmt, va_list ap)
       }
       while (i < width)
         tmp[i++] = (char)(zero_pad ? '0' : ' ');
-      putc_bounded(out, size, &n, '0');
-      putc_bounded(out, size, &n, 'x');
+      out_char(o, '0');
+      out_char(o, 'x');
       while (i > 0)
-        putc_bounded(out, size, &n, tmp[--i]);
+        out_char(o, tmp[--i]);
       break;
     }
     default:
@@ -158,9 +175,7 @@ int vsnprintf(char *out, size_t size, const char *fmt, va_list ap)
     }
   }
 
-  if (out && size > 0)
-    out[n < size - 1 ? n : size - 1] = '\0';
-  return (int)n;
+  return (int)o->n;
 }
 
 #endif

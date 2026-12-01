@@ -157,6 +157,11 @@ sim: $(NPC_BIN)
 	@echo "--- Running Simulation (NPC) ---"
 	$(NPC_BIN) IMG=$(IMG) BUILD=$(BUILD_DIR)
 
+gdb: $(NPC_BIN)
+	$(call git_commit, "sim RTL - NPC")
+	@echo "--- Running Simulation (NPC) ---"
+	gdb --args $(NPC_BIN) IMG=$(IMG) BUILD=$(BUILD_DIR)
+
 # RTL仿真 (SoC) 
 sim-ysyxsoc: $(SOC_BIN)
 	$(call git_commit, "sim RTL - ysyxSoC")

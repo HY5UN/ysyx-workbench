@@ -4,13 +4,16 @@
 
 static Context *(*user_handler)(Event, Context *) = NULL;
 
+#define INTR 0x80000000
+
 Context *__am_irq_handle(Context *c)
 {
   if (user_handler)
   {
     Event ev = {0};
-    ev.cause = c->mcause;
-    switch (c->mcause)
+    uintptr_t ecode = c->mcause & ~INTR;
+    ev.cause = ecode;
+    switch (ecode)
     {
     case 11: // ecall
       if (c->GPR1 == (uintptr_t)-1)
@@ -27,6 +30,7 @@ Context *__am_irq_handle(Context *c)
     c = user_handler(ev, c);
     assert(c != NULL);
   }
+  // printf("context size: %d\n", sizeof(Context));
 
   return c;
 }

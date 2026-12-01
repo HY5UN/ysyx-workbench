@@ -1,54 +1,73 @@
 /***************************************************************************************
-* Copyright (c) 2014-2024 Zihao Yu, Nanjing University
-*
-* NEMU is licensed under Mulan PSL v2.
-* You can use this software according to the terms and conditions of the Mulan PSL v2.
-* You may obtain a copy of Mulan PSL v2 at:
-*          http://license.coscl.org.cn/MulanPSL2
-*
-* THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
-* EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
-* MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
-*
-* See the Mulan PSL v2 for more details.
-***************************************************************************************/
+ * Copyright (c) 2014-2024 Zihao Yu, Nanjing University
+ *
+ * NEMU is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ *
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
+ * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ *
+ * See the Mulan PSL v2 for more details.
+ ***************************************************************************************/
 
 #include <isa.h>
 #include "local-include/reg.h"
 
 const char *regs[] = {
-  "$0", "ra", "sp", "gp", "tp", "t0", "t1", "t2",
-  "s0", "s1", "a0", "a1", "a2", "a3", "a4", "a5",
-  "a6", "a7", "s2", "s3", "s4", "s5", "s6", "s7",
-  "s8", "s9", "s10", "s11", "t3", "t4", "t5", "t6"
-};
+    "$0", "ra", "sp", "gp", "tp", "t0", "t1", "t2",
+    "s0", "s1", "a0", "a1", "a2", "a3", "a4", "a5",
+    "a6", "a7", "s2", "s3", "s4", "s5", "s6", "s7",
+    "s8", "s9", "s10", "s11", "t3", "t4", "t5", "t6"};
 
 const char *csr_names[] = {
-  "mepc", "mstatus", "mcause", "mtvec", "satp"
-};
+    "mepc", "mstatus", "mcause", "mtvec", "satp"};
 
-void isa_reg_display() {
-  for (int rows=0;rows<8;rows++) {
-    for (int i=0;i<4;i++) {
-      int idx = rows*4 + i;
-      printf("\t(%2d)%3s = "FMT_WORD"  ",idx, reg_name(idx), gpr(idx));
+void isa_reg_display()
+{
+  for (int rows = 0; rows < 8; rows++)
+  {
+    for (int i = 0; i < 4; i++)
+    {
+      int idx = rows * 4 + i;
+      printf("\t(%2d)%3s = " FMT_WORD "  ", idx, reg_name(idx), gpr(idx));
     }
     printf("\n");
   }
 }
+void isa_csr_display()
+{
+  int num_csr = 5;
+  for (int idx = 0; idx < num_csr; idx++)
+  {
 
-word_t isa_reg_str2val(const char *s, bool *success) {
-  if(strcmp(s, "pc") == 0) {
+    printf("\t(%2d)%10s = " FMT_WORD "  ", idx, csr_names[idx], cpu.csr[idx]);
+    if (idx % 4 == 3)
+      printf("\n");
+  }
+  printf("\n");
+}
+
+word_t isa_reg_str2val(const char *s, bool *success)
+{
+  if (strcmp(s, "pc") == 0)
+  {
     return cpu.pc;
   }
-  
-  for (int i=0;i<32;i++) {
-    if (strcmp(s, regs[i]) == 0) {
+
+  for (int i = 0; i < 32; i++)
+  {
+    if (strcmp(s, regs[i]) == 0)
+    {
       return gpr(i);
     }
   }
-  for (int i=0;i<5;i++) {
-    if (strcmp(s, csr_names[i]) == 0) {
+  for (int i = 0; i < 5; i++)
+  {
+    if (strcmp(s, csr_names[i]) == 0)
+    {
       return cpu.csr[i];
     }
   }
