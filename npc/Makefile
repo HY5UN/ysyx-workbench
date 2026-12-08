@@ -206,16 +206,16 @@ clean:
 
 #快捷命令
 rt:
-	$(MAKE) -C $(NPC_HOME)/../rt-thread-am/bsp/abstract-machine run ARCH=riscv32i-npc
+	$(MAKE) -C $(NPC_HOME)/../rt-thread-am/bsp/abstract-machine run ARCH=riscva-npc
 
 rt-soc:
-	$(MAKE) -C $(NPC_HOME)/../rt-thread-am/bsp/abstract-machine run ARCH=riscv32i-ysyxsoc
+	$(MAKE) -C $(NPC_HOME)/../rt-thread-am/bsp/abstract-machine run ARCH=riscva-ysyxsoc
 
 mi:
-	$(MAKE) -C $(NPC_HOME)/../am-kernels/benchmarks/microbench run ARCH=riscv32i-npc
+	$(MAKE) -C $(NPC_HOME)/../am-kernels/benchmarks/microbench run ARCH=riscva-npc
 
 mi-soc:
-	$(MAKE) -C $(NPC_HOME)/../am-kernels/benchmarks/microbench run ARCH=riscv32i-ysyxsoc
+	$(MAKE) -C $(NPC_HOME)/../am-kernels/benchmarks/microbench run ARCH=riscva-ysyxsoc
 
 
 .PHONY: rt rt-soc mi mi-soc
@@ -264,7 +264,7 @@ perf-sim:
 	@mkdir -p $(PERF_DIR)
 	@rm -f $(PERF_SIM_OUT) $(PERF_SIM_OUT:.json=.failed.json)
 	@: > $(PERF_SIM_TMP)
-	-$(MAKE) -C $(BENCH_DIR) run ARCH=riscv32i-ysyxsoc mainargs=$(ARGS) \
+	-$(MAKE) -C $(BENCH_DIR) run ARCH=riscva-ysyxsoc mainargs=$(ARGS) \
 		SOC_DELAY_R=$$(awk 'BEGIN { print $(PERF_CPU_MHZ) / $(PERF_DEV_MHZ) }') \
 		PERF_JSON=$(PERF_SIM_TMP) PERF_BENCH=$(BENCH) PERF_ARGS=$(ARGS) \
 		PERF_CPU_MHZ=$(PERF_CPU_MHZ) PERF_DEV_MHZ=$(PERF_DEV_MHZ) \
