@@ -8,7 +8,7 @@ import multiplier.SignedWallaceMultiplier
 
 class EXU2LSU extends IDU2EXU {
   val csrWdata = UInt(32.W)
-  val memAddr=UInt(32.W)
+  val memAddr  = UInt(32.W)
 }
 
 class EXU(p: MDUParams) extends Module {
@@ -19,7 +19,7 @@ class EXU(p: MDUParams) extends Module {
     val redirectEn = Output(Bool())
     val redirectPc = Output(UInt(32.W))
 
-    val branch = Output(new BranchInfo) // unused
+    val branch = Output(new BranchInfo)
 
     val fenceiValid = Output(Bool())
   })
@@ -58,14 +58,14 @@ class EXU(p: MDUParams) extends Module {
   val branchCorrect = (ctrl.pcSel === PcSel.BRANCH && io.in.bits.branchPreTaken === branchTaken)
   // val branchCorrect = (ctrl.pcSel === PcSel.BRANCH && !branchTaken)
   val needRedirect = !(ctrl.pcSel === PcSel.NEXT || branchCorrect)
-  io.redirectEn := !ctrl.excValid && io.in.valid && (needRedirect || ctrl.fencei)
+  io.redirectEn := !ctrl.excValid && io.out.valid && (needRedirect || ctrl.fencei)
 
-  io.fenceiValid := ctrl.fencei && !ctrl.excValid && io.in.valid
+  io.fenceiValid := ctrl.fencei && !ctrl.excValid && io.out.valid
 
   io.branch.pc     := io.in.bits.pc
   io.branch.target := pcImm
   io.branch.dir    := io.in.bits.imm(12)
-  io.branch.valid  := (ctrl.pcSel === PcSel.BRANCH) && !ctrl.excValid && io.in.valid
+  io.branch.valid  := (ctrl.pcSel === PcSel.BRANCH) && !ctrl.excValid && io.out.valid
   io.branch.taken  := branchTaken
 
   // 乘除法器
@@ -73,9 +73,49 @@ class EXU(p: MDUParams) extends Module {
   val isMdu = ctrl.rdSel === RdSel.MDU && !ctrl.excValid
   mdu.io.in.bits.a := Mux(isMdu, io.in.bits.op1, 0.U)
   mdu.io.in.bits.b := Mux(isMdu, io.in.bits.op2, 0.U)
-  mdu.io.in.valid  := isMdu && io.in.valid
-  mdu.io.out.ready:= io.out.ready
-  mdu.io.ctrl:= ctrl
+  mdu.io.ctrl      := ctrl
+
+  mdu.io.in.valid  := false.B
+  mdu.io.out.ready := false.B
+
+  io.in.ready  := false.B
+  io.out.valid := false.B
+
+  object State extends ChiselEnum {
+    val Idle, Busy = Value
+  }
+
+  val mduState = RegInit(State.Idle)
+  switch(mduState) {
+    is(State.Idle) {
+      io.in.ready := true.B
+      when(!isMdu) {
+        io.in.ready  := true.B
+        io.out.valid := io.in.valid
+      }.elsewhen(io.in.valid) {
+        io.in.ready     := false.B
+        mdu.io.in.valid := true.B
+        when(mdu.io.in.ready) {
+          mdu.io.out.ready := true.B
+          mduState         := State.Busy
+        }
+      }
+    }
+    is(State.Busy) {
+      mdu.io.out.ready := true.B
+
+      when(mdu.io.out.valid) {
+        mdu.io.out.ready := false.B
+
+        io.in.ready  := true.B
+        io.out.valid := io.in.valid
+      }
+      when(io.out.fire || !io.in.valid) {
+        mduState := State.Idle
+      }
+    }
+
+  }
 
   // 写回补充
   switch(ctrl.rdSel) {
@@ -89,10 +129,7 @@ class EXU(p: MDUParams) extends Module {
     is(CsrSel.RS1) { io.out.bits.csrWdata := io.in.bits.rdata1 }
     is(CsrSel.ALU) { io.out.bits.csrWdata := alu.io.result }
   }
-  io.out.bits.memAddr:= alu.io.result
-
-  io.out.valid := Mux(isMdu, mdu.io.out.valid, io.in.valid)
-  io.in.ready  := Mux(isMdu, mdu.io.in.ready, true.B)
+  io.out.bits.memAddr  := alu.io.result
 
   // 性能计数 (在 EXU 离开时统计, 每条指令只计一次)
   val perfFire = io.out.valid && io.out.ready && !ctrl.excValid
@@ -139,10 +176,30 @@ class MDU(p: MDUParams) extends Module {
     val out  = Decoupled(UInt(32.W))
   })
 
+  val mduOp = io.ctrl.mduOp
+  import MduOp._
+  val isMul = mduOp === MUL || mduOp === MULH || mduOp === MULHSU || mduOp === MULHU
+
+  val div = Module(new Divider(p))
   val mul = Module(new Multiplier(p))
-  mul.io.in <> io.in
-  mul.io.out <> io.out
-  mul.io.ctrl:= io.ctrl
+
+  mul.io.in.valid  := false.B
+  mul.io.out.ready := false.B
+  mul.io.in.bits.a := 0.U
+  mul.io.in.bits.b := 0.U
+  div.io.in.valid  := false.B
+  div.io.out.ready := false.B
+  div.io.in.bits.a := 0.U
+  div.io.in.bits.b := 0.U
+  when(isMul) {
+    mul.io.in <> io.in
+    mul.io.out <> io.out
+  }.otherwise {
+    div.io.in <> io.in
+    div.io.out <> io.out
+  }
+  div.io.ctrl      := io.ctrl
+  mul.io.ctrl      := io.ctrl
 
 }
 
@@ -161,42 +218,84 @@ class Multiplier(p: MDUParams) extends Module {
   val bSigned = mduOp === MduOp.MUL || mduOp === MduOp.MULH
 
   val mul = Module(new SignedWallaceMultiplier(p.mulWidth, p.mulWidth)(pipeAt = p.pipeAt))
-  mul.a := Cat(aSigned && io.in.bits.a(31), io.in.bits.a).asSInt
-  mul.b := Cat(bSigned && io.in.bits.b(31), io.in.bits.b).asSInt
-  io.out.bits:=mul.z.asUInt
+  mul.a       := Cat(aSigned && io.in.bits.a(31), io.in.bits.a).asSInt
+  mul.b       := Cat(bSigned && io.in.bits.b(31), io.in.bits.b).asSInt
+  io.out.bits := Mux(mduOp === MduOp.MUL, mul.z(31, 0), mul.z(63, 32))
+
+  io.in.ready := true.B
+
+  if (p.nStages == 0) {
+    io.out.valid := io.in.valid
+
+  } else {
+    val valids = RegInit(0.U(p.nStages.W))
+    when(io.out.ready) {
+      valids := Cat(io.in.valid, valids) >> 1
+    }
+    io.out.valid := valids(0).asBool
+  }
+
+}
+
+class Divider(p: MDUParams) extends Module {
+  val io = IO(new Bundle {
+    val in   = Flipped(Decoupled(new Bundle {
+      val a = UInt(32.W)
+      val b = UInt(32.W)
+    }))
+    val ctrl = Input(new CtrlBundle)
+    val out  = Decoupled(UInt(32.W))
+  })
 
   object State extends ChiselEnum {
-    val Idle, Busy = Value
+    val Idle, Busy, Done = Value
   }
   val state = RegInit(State.Idle)
-  val valids   = RegInit(0.U(p.nStages.W))
-  val mulValid = Wire(Bool())
-  mulValid:=false.B
-  valids := Cat(mulValid, valids) >> 1
 
-  io.in.ready  := false.B
-  io.out.valid := false.B
-  switch(state) {
-    is(State.Idle) {
-      if (p.nStages == 0) {
-        io.in.ready  := true.B
-        io.out.valid := true.B
-      } else {
-        io.in.ready := true.B
-        when(io.in.valid) {
-          mulValid := true.B
-          state    := State.Busy
-        }
-      }
+  import MduOp._
+  val op      = io.ctrl.mduOp
+  val signed  = op === DIV || op === REM
+  val a       = io.in.bits.a
+  val b       = io.in.bits.b
+  val aNeg    = signed && a(31)
+  val bNeg    = signed && b(31)
+  val divZero = b === 0.U
 
-    }
-    is(State.Busy) {
-      when(valids(0).asBool) {
-        io.out.valid := true.B
-      }
-      when(io.out.fire){
-        state:= State.Idle 
-      }
-    }
+  val rem    = Reg(UInt(32.W)) // 部分余数, 始终 < 除数
+  val quo    = Reg(UInt(32.W)) // 高位逐步移出被除数, 低位逐步移入商
+  val dsr    = Reg(UInt(32.W)) // |除数|
+  val cnt    = Reg(UInt(6.W))
+  val qNeg   = Reg(Bool())
+  val rNeg   = Reg(Bool())
+  val outRem = Reg(Bool())
+
+  // 一步迭代: 33 位减法, 结果符号位即"不够减"
+  val shifted = Cat(rem, quo(31))
+  val diff    = shifted - Cat(0.U(1.W), dsr)
+  val ge      = !diff(32)
+
+  io.in.ready  := state =/= State.Busy
+  io.out.valid := state === State.Done
+
+  when(io.in.fire) {
+    rem    := 0.U
+    quo    := Mux(aNeg, -a, a)
+    dsr    := Mux(bNeg, -b, b)
+    cnt    := 32.U
+    qNeg   := (aNeg ^ bNeg) && !divZero
+    rNeg   := aNeg
+    outRem := op === REM || op === REMU
+    state  := State.Busy
+  }.elsewhen(state === State.Busy) {
+    rem := Mux(ge, diff(31, 0), shifted(31, 0))
+    quo := Cat(quo(30, 0), ge)
+    cnt := cnt - 1.U
+    when(cnt === 1.U) { state := State.Done }
+  }.elsewhen(io.out.fire) {
+    state := State.Idle
   }
+
+  val q = Mux(qNeg, -quo, quo)
+  val r = Mux(rNeg, -rem, rem)
+  io.out.bits := Mux(outRem, r, q)
 }

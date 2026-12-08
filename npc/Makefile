@@ -217,8 +217,9 @@ mi:
 mi-soc:
 	$(MAKE) -C $(NPC_HOME)/../am-kernels/benchmarks/microbench run ARCH=riscva-ysyxsoc
 
-
-.PHONY: rt rt-soc mi mi-soc
+test:
+	$(MAKE) -C $(NPC_HOME)/resources/tests run ARCH=riscva-npc
+.PHONY: rt rt-soc mi mi-soc test
 
 
 # ==============================================================================

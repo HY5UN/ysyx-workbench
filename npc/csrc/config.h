@@ -1,7 +1,5 @@
 #pragma once
 
-// make perf 编译 ysyxSoC 仿真器时 Makefile 传入 -DPERF_BUILD, 见文件末尾
-
 #define ENABLE_DIFFTEST
 #define STEPS_AFTER_MISMATCH 10
 
@@ -17,8 +15,8 @@
 // #define ENABLE_FTRACE
 #define FTRACE_MAX_LINES 5000000
 
-// #define ENABLE_FST // 查看波形命令 gtkwave waveform.fst
-#define MAX_SIM_TIME 100000
+#define ENABLE_FST // 查看波形: gtkwave waveform.fst
+#define MAX_SIM_TIME 10000
 #define FST_TRACE_LATEST false
 #define FST_START_TIME (0* 2)
 

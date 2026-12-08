@@ -46,7 +46,8 @@ class IDU extends Module {
     RV32IDecode.table ++
       ZicsrDecode.table ++
       ZifenceiDecode.table ++
-      PrivDecode.table
+      PrivDecode.table ++
+      RV32MDecode.table
   ).map { case (pat, c) => pat -> c.toList }.toArray
 
   val defaultCtrl = Ctrl(excValid = true.B, excType = ExceptionType.IllegalInstruction).toList
