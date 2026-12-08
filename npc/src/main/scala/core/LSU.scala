@@ -23,7 +23,7 @@ class LSU     extends Module  {
   // 组合逻辑解码
   val in      = io.in.bits
   val ctrl    = in.ctrl
-  val memAddr = in.result
+  val memAddr = in.memAddr
 
   // 写
   val wdata = MuxLookup(ctrl.memLen, in.rdata2)(

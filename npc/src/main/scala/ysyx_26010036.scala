@@ -18,7 +18,7 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
   val ifu = Module(new IFU(p.btb))
   val ica = Module(new ICache(p.icache))
   val idu = Module(new IDU())
-  val exu = Module(new EXU())
+  val exu = Module(new EXU(p.mdu))
   val lsu = Module(new LSU())
   val wbu = Module(new WBU())
 

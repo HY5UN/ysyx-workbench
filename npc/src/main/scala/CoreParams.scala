@@ -2,6 +2,13 @@ package top
 
 import chisel3.util.isPow2
 import chisel3.util.log2Ceil
+import firtoolresolver.shaded.coursier.core.Repository.Complete.CompletingOrgException
+import addition.prefixadder.PrefixSum
+import addition.prefixadder.common.BrentKungSum
+
+object CoreConsts {
+  val XLEN = 32
+}
 
 case class ICacheParams(
   bytes:      Int = 128,
@@ -27,6 +34,25 @@ case class BTBParams(
   def tagWidth:  Int = 32 - (indexLen + 2)
 }
 
+case class MDUParams(
+  radixLog2:  Int = 2,
+  sumUpAdder: PrefixSum = BrentKungSum,
+  pipeAt: Seq[Int] = Seq(2)) {
+  def mulWidth = CoreConsts.XLEN + 1
+  def mulTreeDepth: Int = radixLog2 match {
+    case 2     => 4
+    case 3 | 4 => 3
+  }
+
+  require(Seq(2, 3, 4).contains(radixLog2), "radixLog2 只支持 2/3/4")
+  require(pipeAt.forall(d => d >= 0 && d < mulTreeDepth), s"pipeAt 的每个元素必须在 [0, $mulTreeDepth) 内，当前为 $pipeAt")
+  require(pipeAt.distinct.size == pipeAt.size, s"pipeAt 有重复元素：$pipeAt")
+
+  def nStages = pipeAt.size
+}
+
 case class CoreParams(
+  xlen:   Int = CoreConsts.XLEN,
   icache: ICacheParams = ICacheParams(),
-  btb:    BTBParams = BTBParams())
+  btb:    BTBParams = BTBParams(),
+  mdu:    MDUParams = MDUParams())

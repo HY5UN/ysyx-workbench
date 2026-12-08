@@ -3,9 +3,6 @@ package top
 import chisel3._
 import chisel3.util._
 
-import RV32IInstr._
-import RV32MInstr._
-
 class IDU2EXU extends ICA2IDU {
   val rd       = UInt(5.W)
   val imm      = UInt(32.W)
@@ -45,84 +42,12 @@ class IDU extends Module {
   val immU = Cat(inst(31, 12), 0.U(12.W)).asSInt.pad(32).asUInt
   val immJ = Cat(inst(31), inst(19, 12), inst(20), inst(30, 21), 0.U(1.W)).asSInt.pad(32).asUInt
 
-  val baseR      = Ctrl(op1Sel = Op1Sel.RS1, op2Sel = Op2Sel.RS2, rdSel = RdSel.ALU, regWen = true.B, pcit = PfmCntInstType.R)
-  val baseI      = Ctrl(immSel = ImmSel.I, op1Sel = Op1Sel.RS1, op2Sel = Op2Sel.IMM, rdSel = RdSel.ALU, regWen = true.B, pcit = PfmCntInstType.I)
-  val baseLoad   = Ctrl(immSel = ImmSel.I, op1Sel = Op1Sel.RS1, op2Sel = Op2Sel.IMM, rdSel = RdSel.MEM, regWen = true.B, memR = true.B, aluOp = AluOp.ADD, pcit = PfmCntInstType.L)
-  val baseStore  = Ctrl(immSel = ImmSel.S, op1Sel = Op1Sel.RS1, op2Sel = Op2Sel.IMM, memWen = true.B, aluOp = AluOp.ADD, pcit = PfmCntInstType.S)
-  val baseBranch = Ctrl(immSel = ImmSel.B, pcSel = PcSel.BRANCH, pcit = PfmCntInstType.B)
-
-  val decodeTable = Array(
-    // R-type
-    ADD  -> baseR.copy(aluOp = AluOp.ADD).toList,
-    SUB  -> baseR.copy(aluOp = AluOp.SUB).toList,
-    XOR  -> baseR.copy(aluOp = AluOp.XOR).toList,
-    OR   -> baseR.copy(aluOp = AluOp.OR).toList,
-    AND  -> baseR.copy(aluOp = AluOp.AND).toList,
-    SLL  -> baseR.copy(aluOp = AluOp.LL).toList,
-    SRL  -> baseR.copy(aluOp = AluOp.RL).toList,
-    SRA  -> baseR.copy(aluOp = AluOp.RA).toList,
-    SLT  -> baseR.copy(aluOp = AluOp.LT).toList,
-    SLTU -> baseR.copy(aluOp = AluOp.LTU).toList,
-
-    // I-type
-    ADDI  -> baseI.copy(aluOp = AluOp.ADD).toList,
-    ANDI  -> baseI.copy(aluOp = AluOp.AND).toList,
-    ORI   -> baseI.copy(aluOp = AluOp.OR).toList,
-    XORI  -> baseI.copy(aluOp = AluOp.XOR).toList,
-    SLLI  -> baseI.copy(aluOp = AluOp.LL).toList,
-    SRLI  -> baseI.copy(aluOp = AluOp.RL).toList,
-    SRAI  -> baseI.copy(aluOp = AluOp.RA).toList,
-    SLTI  -> baseI.copy(aluOp = AluOp.LT).toList,
-    SLTIU -> baseI.copy(aluOp = AluOp.LTU).toList,
-
-    // Loads
-    LB  -> baseLoad.copy(memLen = MemLen.BYTE, memSext = true.B).toList,
-    LH  -> baseLoad.copy(memLen = MemLen.HALF, memSext = true.B).toList,
-    LW  -> baseLoad.copy(memLen = MemLen.WORD).toList,
-    LBU -> baseLoad.copy(memLen = MemLen.BYTE).toList,
-    LHU -> baseLoad.copy(memLen = MemLen.HALF).toList,
-
-    // Stores
-    SB -> baseStore.copy(memLen = MemLen.BYTE).toList,
-    SH -> baseStore.copy(memLen = MemLen.HALF).toList,
-    SW -> baseStore.copy(memLen = MemLen.WORD).toList,
-
-    // Branches
-    BEQ  -> baseBranch.copy(brOp = BranchOp.EQ).toList,
-    BNE  -> baseBranch.copy(brOp = BranchOp.NEQ).toList,
-    BLT  -> baseBranch.copy(brOp = BranchOp.LT).toList,
-    BGE  -> baseBranch.copy(brOp = BranchOp.GE).toList,
-    BLTU -> baseBranch.copy(brOp = BranchOp.LTU).toList,
-    BGEU -> baseBranch.copy(brOp = BranchOp.GEU).toList,
-
-    // U-type
-    LUI   -> Ctrl(immSel = ImmSel.U, rdSel = RdSel.IMM, regWen = true.B, pcit = PfmCntInstType.U).toList,
-    AUIPC -> Ctrl(immSel = ImmSel.U, op1Sel = Op1Sel.PC, op2Sel = Op2Sel.IMM, rdSel = RdSel.ALU, regWen = true.B, aluOp = AluOp.ADD, pcit = PfmCntInstType.U).toList,
-
-    // Jumps
-    JAL  -> Ctrl(immSel = ImmSel.J, regWen = true.B, rdSel = RdSel.PC4, pcSel = PcSel.IMM, pcit = PfmCntInstType.J).toList,
-    JALR -> Ctrl(immSel = ImmSel.I, rdSel = RdSel.PC4, regWen = true.B, pcSel = PcSel.RS1, pcit = PfmCntInstType.J).toList,
-
-    // CSR
-    CSRRW -> Ctrl(immSel = ImmSel.I, csrWen = true.B, rdSel = RdSel.CSR, regWen = true.B, csrSel = CsrSel.RS1, pcit = PfmCntInstType.CSR).toList,
-    CSRRS -> Ctrl(
-      immSel = ImmSel.I,
-      csrWen = true.B,
-      rdSel = RdSel.CSR,
-      regWen = true.B,
-      csrSel = CsrSel.ALU,
-      aluOp = AluOp.OR,
-      op1Sel = Op1Sel.RS1,
-      op2Sel = Op2Sel.CSR,
-      pcit = PfmCntInstType.CSR
-    ).toList,
-
-    // SYSTEM
-    EBREAK -> Ctrl(excValid = true.B, excType = ExceptionType.Breakpoint, pcit = PfmCntInstType.SYS).toList,
-    ECALL  -> Ctrl(excValid = true.B, excType = ExceptionType.EcallM, pcit = PfmCntInstType.SYS).toList,
-    MRET   -> Ctrl(mret = true.B, pcit = PfmCntInstType.SYS).toList,
-    FENCEI -> Ctrl(fencei = true.B, pcSel = PcSel.NEXT, pcit = PfmCntInstType.SYS).toList
-  )
+  val decodeTable = (
+    RV32IDecode.table ++
+      ZicsrDecode.table ++
+      ZifenceiDecode.table ++
+      PrivDecode.table
+  ).map { case (pat, c) => pat -> c.toList }.toArray
 
   val defaultCtrl = Ctrl(excValid = true.B, excType = ExceptionType.IllegalInstruction).toList
   val ctrlSignals = ListLookup(inst, defaultCtrl, decodeTable)
@@ -157,7 +82,6 @@ class IDU extends Module {
 
   io.out.bits.gprWdata := DontCare
   switch(ctrl.rdSel) {
-
     is(RdSel.IMM) { io.out.bits.gprWdata := immU }
     is(RdSel.CSR) { io.out.bits.gprWdata := io.csrRdata }
   }

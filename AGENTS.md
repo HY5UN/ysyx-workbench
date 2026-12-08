@@ -1,23 +1,25 @@
-# Repository Guidelines
+# 仓库指南
 
-If the factual descriptions in this guide become outdated after new features are implemented in later conversations, propose a concrete update and apply it only after the user approves. Keep this file under 500 words.
+如果后续发现或实现的新功能使本文件中的描述过时，请提出具体的更新方案，并仅在用户批准后应用。本文件应保持在 1000 字以内。
 
-This repository is the ysyx (One Student One Chip) workbench: `npc` is a Chisel/Scala RV32 RISC-V core, `nemu` is a C RV32IM reference emulator, and AbstractMachine (AM) is the bare-metal runtime layer that hosts all applications and OSes.
+本仓库是 ysyx（一生一芯）工作台：`npc` 是用 Chisel/Scala 编写的 RV32 RISC-V 处理器核，`nemu` 是用 C 编写的 RV32IM 参考模拟器，AbstractMachine（AM）是承载所有应用和操作系统的裸机运行时层。
 
-## Project Structure & Module Organization
+默认不直接帮助用户完成功能实现或测试，只提供问题回答，除非用户要求。
 
-- `npc/` - Chisel RTL in `src/main/scala/` (`core/`, `bus/`, `utils/`), a C++ harness in `csrc/`, Scala tests in `test/src/`, `tools/` (`yosys-sta`, `iverilog`), and Makefile targets for Verilator/iverilog/Yosys. Build artifacts go under `build/`.
-- `nemu/` - C emulator sources under `src/`, configured via `make menuconfig`.
-- `abstract-machine/` - AM runtime (`am/`, `klib/`) and per-ARCH build scripts in `scripts/`.
-- `am-kernels/` - benchmarks and kernels such as `benchmarks/microbench`, `coremark`, and `dhrystone`.
-- `nanos-lite/` and `navy-apps/` - teaching OS and its applications/libraries.
-- `rt-thread-am/`, `ysyxSoC/`, `nvboard/`, `fceux-am/` - ports, SoC peripherals, board files, and emulator assets. `ysyxSoC/`, `rt-thread-am/`, and `npc/tools/yosys-sta/` are gitlinks; their local commits live in `patch/`.
-- Root `Makefile` implements tracer commits; do not modify it. `init.sh` clones upstream subprojects.
+## 项目结构与模块组织
 
-## Build, Test, and Development Commands
+- `npc/` - Chisel RTL 位于 `src/main/scala/`（`core/`、`bus/`、`utils/`），C++ 仿真框架位于 `csrc/`，Scala 测试位于 `test/src/`，工具位于 `tools/`（`yosys-sta`、`iverilog`），并提供用于 Verilator/iverilog/Yosys 的 Makefile 目标。构建产物放在 `build/` 下。
+- `nemu/` - C 模拟器源码位于 `src/`，通过 `make menuconfig` 配置。
+- `abstract-machine/` - AM 运行时（`am/`、`klib/`），以及 `scripts/` 中各 ARCH 的构建脚本。
+- `am-kernels/` - 基准测试和内核程序，例如 `benchmarks/microbench`、`coremark` 和 `dhrystone`。
+- `nanos-lite/` 和 `navy-apps/` - 教学操作系统及其应用/库。
+- `rt-thread-am/`、`ysyxSoC/`、`nvboard/`、`fceux-am/` - 移植、SoC 外设、开发板文件和模拟器资源。`ysyxSoC/`、`rt-thread-am/` 和 `npc/tools/yosys-sta/` 是 gitlink，它们的本地提交保存在 `patch/` 中。
+- 根目录的 `Makefile` 实现 tracer 提交，不要修改它。`init.sh` 用于克隆上游子项目。
 
-- Initialize with `bash init.sh <subproject>` and export `NPC_HOME`, `NEMU_HOME`, `AM_HOME`, `NAVY_HOME`, `NVBOARD_HOME`.
-- Embedded repos: `make -C patch check|export|apply` (export after committing inside the repo).
-- Run any AM app with `make run ARCH=riscv32e-npc [mainargs="..."]`; use `riscv32-nemu` or `riscv32e-ysyxsoc` for other targets.
-- From `npc/`: `make sim IMG=image.bin` (Chisel to Verilator), `make sim-ysyxsoc IMG=image.bin [SOC_DELAY_R=r]` (memory delay, 0 = off), `make sim-iverilog IMG=image.bin`, `make sim-iverilog-netlist IMG=image.bin`, plus `syn` and `sta`. `make rt` and `make mi` run RT-Thread and microbench on NPC.
-- From `nemu/`: `make menuconfig`, `make`, then `make run IMG=image.bin`.
+## 构建、测试与开发命令
+
+- 使用 `bash init.sh <subproject>` 初始化，并导出 `NPC_HOME`、`NEMU_HOME`、`AM_HOME`、`NAVY_HOME`、`NVBOARD_HOME`。
+- 内嵌仓库：`make -C patch check|export|apply`（在仓库内提交后执行 export）。
+- 使用 `make run ARCH=riscv32e-npc [mainargs="..."]` 运行任意 AM 应用；其他目标使用 `riscv32-nemu` 或 `riscv32e-ysyxsoc`。
+- 在 `npc/` 中：`make sim IMG=image.bin`（Chisel 到 Verilator）、`make sim-ysyxsoc IMG=image.bin [SOC_DELAY_R=r]`（存储器延迟，0 = 关闭）、`make sim-iverilog IMG=image.bin`、`make sim-iverilog-netlist IMG=image.bin`，以及 `syn` 和 `sta`。`make rt` 和 `make mi` 分别在 NPC 上运行 RT-Thread 和 microbench。
+- 在 `nemu/` 中：`make menuconfig`、`make`，然后 `make run IMG=image.bin`。

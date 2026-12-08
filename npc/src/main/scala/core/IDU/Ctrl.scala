@@ -3,14 +3,15 @@ package top
 import chisel3._
 import chisel3.util._
 
-object ImmSel   extends ChiselEnum { val I, S, B, U, J = Value                                                 }
-object AluOp    extends ChiselEnum { val ADD, SUB, XOR, OR, AND, LL, RL, RA, LT, LTU = Value }
-object BranchOp extends ChiselEnum { val EQ, NEQ, LT, GE, LTU, GEU = Value                                     }
-object Op1Sel   extends ChiselEnum { val RS1, PC = Value                                                       }
-object Op2Sel   extends ChiselEnum { val RS2, IMM, CSR = Value                                                 }
-object RdSel    extends ChiselEnum { val ALU, MEM, PC4, IMM, CSR = Value                                       }
+object ImmSel   extends ChiselEnum { val I, S, B, U, J = Value                                          }
+object AluOp    extends ChiselEnum { val ADD, SUB, XOR, OR, AND, LL, RL, RA, LT, LTU, MUL, MULH = Value }
+object MduOp    extends ChiselEnum { val MUL, MULH, MULHSU, MULHU, DIV, DIVU, REM, REMU = Value         }
+object BranchOp extends ChiselEnum { val EQ, NEQ, LT, GE, LTU, GEU = Value                              }
+object Op1Sel   extends ChiselEnum { val RS1, PC = Value                                                }
+object Op2Sel   extends ChiselEnum { val RS2, IMM, CSR = Value                                          }
+object RdSel    extends ChiselEnum { val ALU, MDU, MEM, PC4, IMM, CSR = Value                           }
 object MemLen { val BYTE = "b00".U; val HALF = "b01".U; val WORD = "b10".U }
-object PcSel          extends ChiselEnum { val NEXT, IMM, RS1, BRANCH = Value                }
+object PcSel          extends ChiselEnum { val NEXT, IMM, RS1, BRANCH = Value                 }
 object CsrSel         extends ChiselEnum { val RS1, ALU = Value                               }
 object PfmCntInstType extends ChiselEnum { val R, I, L, S, B, U, J, CSR, SYS, Unknown = Value }
 object ExceptionType  extends ChiselEnum {
@@ -24,9 +25,11 @@ object ExceptionType  extends ChiselEnum {
   val StoreAccessFault             = Value(7.U)
   val EcallM                       = Value(11.U)
 }
-class CtrlBundle      extends Bundle     {
+
+class CtrlBundle extends Bundle {
   val immSel   = ImmSel()
   val aluOp    = AluOp()
+  val mduOp    = MduOp()
   val brOp     = BranchOp()
   val op1Sel   = Op1Sel()
   val op2Sel   = Op2Sel()
@@ -49,6 +52,7 @@ class CtrlBundle      extends Bundle     {
 case class Ctrl(
   immSel:  ImmSel.Type = ImmSel.I,
   aluOp:   AluOp.Type = AluOp.ADD,
+  mduOp:   MduOp.Type = MduOp.MUL,
   brOp:    BranchOp.Type = BranchOp.EQ,
   op1Sel:  Op1Sel.Type = Op1Sel.PC,
   op2Sel:  Op2Sel.Type = Op2Sel.IMM,
