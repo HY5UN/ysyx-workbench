@@ -1,0 +1,350 @@
+# 性能指标定义: 趋势页面 (perf_dashboard.py) 与 job summary (perf_report.py) 按此计算各指标.
+# 格式见 npc/doc/perf-schema.md 第 3 节. 要点:
+# - 每次归档时与数据一起存入 perf-data 的 runs/<commit>/metrics.toml. 历史数据按各自 commit 的定义计算,
+#   页面画哪些指标、名称、类别等以 master 最新的这份为准; 按 id 匹配, 某个 commit 的定义中没有该 id 时不画那个点.
+# - 只需保证同一个 commit 中, 公式引用的字段与该 commit 产生的 JSON 一致 (CI 会检查并警告).
+#   指标含义改变时换一个 id; 只改公式而 id 不变时, 页面在变化处标出 "定义变化".
+# - 只修改本文件不运行仿真, 由 perf-dashboard.yml 重新部署页面.
+#
+# 公式: + - * / 括号 数字 min() max(); 变量写成 <sim|ppa>.<stable|counters|meta|params>.<键>.
+# 字段缺失、除数为 0 时结果为空 (不画点); min / max 忽略空参数.
+# 字段: id name category expr 必填; unit; dir (1 越大越好, -1 越小越好, 0 无好坏, 默认 0);
+# plot (默认 true); log (允许对数纵轴); summary (显示在顶部卡片与 commit 表格中); chart (画在另一个指标的图中);
+# ref / ref_name (水平参考线, 取最新一个有值的 commit); note (图标题下的说明).
+format = 1
+
+# ---------- 核心性能 ----------
+[[metric]]
+id = "ipc"
+name = "IPC"
+category = "核心性能"
+expr = "sim.stable.ipc"
+dir = 1
+summary = true
+
+[[metric]]
+id = "cpi"
+name = "CPI"
+category = "核心性能"
+expr = "sim.stable.cycles / sim.stable.instrs"
+dir = -1
+plot = false
+
+[[metric]]
+id = "time"
+name = "执行时间"
+category = "核心性能"
+expr = "sim.stable.time_us / 1000"
+unit = "ms"
+dir = -1
+log = true
+summary = true
+note = "按假定的 CPU 频率"
+
+[[metric]]
+id = "time_fmax"
+name = "折算执行时间"
+category = "核心性能"
+expr = "sim.stable.cycles / min(sim.meta.cpu_mhz, ppa.stable.fmax_mhz) / 1000"
+unit = "ms"
+dir = -1
+log = true
+summary = true
+
+[[metric]]
+id = "cycles"
+name = "周期数"
+category = "核心性能"
+expr = "sim.stable.cycles"
+dir = -1
+log = true
+
+[[metric]]
+id = "instrs"
+name = "指令数"
+category = "核心性能"
+expr = "sim.stable.instrs"
+plot = false
+
+# ---------- 微架构 ----------
+[[metric]]
+id = "icache_hit"
+name = "icache 命中率"
+category = "微架构"
+expr = "100 * (1 - sim.counters.icache_misses / sim.counters.ifu_fetched)"
+unit = "%"
+dir = 1
+summary = true
+note = "≈ 分母含错误路径"
+
+[[metric]]
+id = "bp_acc"
+name = "分支预测准确率"
+category = "微架构"
+expr = "100 * (1 - sim.counters.bp_mispredicts / sim.counters.bp_branches)"
+unit = "%"
+dir = 1
+summary = true
+
+[[metric]]
+id = "mpki"
+name = "分支 MPKI"
+category = "微架构"
+expr = "sim.counters.bp_mispredicts * 1000 / sim.stable.instrs"
+dir = -1
+
+[[metric]]
+id = "idu_empty"
+name = "前端供给不足"
+category = "微架构"
+expr = "100 * sim.counters.idu_empty / sim.stable.cycles"
+unit = "%"
+dir = -1
+
+[[metric]]
+id = "raw_stall"
+name = "RAW 阻塞占比"
+category = "微架构"
+expr = "100 * sim.counters.idu_raw_stall / sim.stable.cycles"
+unit = "%"
+dir = -1
+
+[[metric]]
+id = "lsu_stall"
+name = "LSU 阻塞占比"
+category = "微架构"
+expr = "100 * sim.counters.lsu_stall / sim.stable.cycles"
+unit = "%"
+dir = -1
+
+[[metric]]
+id = "refill"
+name = "icache 平均缺失代价"
+category = "微架构"
+expr = "sim.counters.icache_refill_cycles / sim.counters.icache_misses"
+unit = "周期"
+dir = -1
+log = true
+
+[[metric]]
+id = "load_lat"
+name = "平均读访存周期"
+category = "微架构"
+expr = "sim.counters.lsu_read_cycles / sim.counters.lsu_reads"
+unit = "周期"
+dir = -1
+log = true
+
+[[metric]]
+id = "store_lat"
+name = "平均写访存周期"
+category = "微架构"
+expr = "sim.counters.lsu_write_cycles / sim.counters.lsu_writes"
+unit = "周期"
+dir = -1
+plot = false
+
+[[metric]]
+id = "flush_rate"
+name = "冲刷率"
+category = "微架构"
+expr = "100 * (sim.counters.ifu_fetched - sim.stable.instrs) / sim.counters.ifu_fetched"
+unit = "%"
+dir = -1
+plot = false
+note = "≈ 只计已进入译码级后被冲刷的指令"
+
+[[metric]]
+id = "icache_amat"
+name = "icache AMAT"
+category = "微架构"
+expr = "1 + sim.counters.icache_refill_cycles / sim.counters.ifu_fetched"
+unit = "周期"
+dir = -1
+plot = false
+note = "≈ 依赖当前实现: 命中延迟为 1 周期"
+
+[[metric]]
+id = "bp_taken_rate"
+name = "条件分支跳转比例"
+category = "微架构"
+expr = "100 * sim.counters.bp_taken / sim.counters.bp_branches"
+unit = "%"
+plot = false
+
+[[metric]]
+id = "bp_mispredict_tn"
+name = "预测跳转实际不跳 (T→N)"
+category = "微架构"
+expr = "sim.counters.bp_mispredict_taken"
+dir = -1
+plot = false
+
+[[metric]]
+id = "bp_mispredict_nt"
+name = "预测不跳实际跳转 (N→T)"
+category = "微架构"
+expr = "sim.counters.bp_mispredicts - sim.counters.bp_mispredict_taken"
+dir = -1
+plot = false
+
+[[metric]]
+id = "bp_predicted_taken"
+name = "预测跳转的条件分支数"
+category = "微架构"
+expr = "sim.counters.bp_taken - (sim.counters.bp_mispredicts - sim.counters.bp_mispredict_taken) + sim.counters.bp_mispredict_taken"
+plot = false
+
+[[metric]]
+id = "fencei"
+name = "fence.i 次数"
+category = "微架构"
+expr = "sim.counters.exu_redirects - sim.counters.bp_mispredicts - sim.counters.commit_jump"
+plot = false
+note = "≈ 依赖当前实现: jal / jalr 总是重定向"
+
+[[metric]]
+id = "btb_coverage"
+name = "BTB 覆盖率"
+category = "微架构"
+expr = "100 * (sim.counters.dbg_btb_hits + sim.counters.dbg_btb_hits_blocked) / sim.counters.bp_branches"
+unit = "%"
+dir = 1
+plot = false
+note = "≈ 依赖当前实现"
+
+[[metric]]
+id = "btb_blocked"
+name = "因写 BTB 丢失的预测"
+category = "微架构"
+expr = "100 * sim.counters.dbg_btb_hits_blocked / (sim.counters.dbg_btb_hits + sim.counters.dbg_btb_hits_blocked)"
+unit = "%"
+dir = -1
+plot = false
+
+[[metric]]
+id = "btb_evict_rate"
+name = "BTB 容量冲突"
+category = "微架构"
+expr = "100 * sim.counters.dbg_btb_evictions / sim.counters.dbg_btb_allocs"
+unit = "%"
+dir = -1
+plot = false
+
+[[metric]]
+id = "raw_bubble"
+name = "伪 RAW 阻塞占比"
+category = "微架构"
+expr = "100 * sim.counters.dbg_idu_raw_stall_bubble / sim.stable.cycles"
+unit = "%"
+dir = -1
+plot = false
+
+[[metric]]
+id = "arb_ifu_wait"
+name = "ICache 读仲裁等待占比"
+category = "微架构"
+expr = "100 * sim.counters.dbg_arb_ifu_wait / sim.stable.cycles"
+unit = "%"
+dir = -1
+plot = false
+
+[[metric]]
+id = "arb_lsu_wait"
+name = "LSU 读仲裁等待占比"
+category = "微架构"
+expr = "100 * sim.counters.dbg_arb_lsu_wait / sim.stable.cycles"
+unit = "%"
+dir = -1
+plot = false
+
+# ---------- 指令构成 ----------
+[[metric]]
+id = "mem_instr_rate"
+name = "访存指令比例"
+category = "指令构成"
+expr = "100 * (sim.counters.commit_load + sim.counters.commit_store) / sim.stable.instrs"
+unit = "%"
+plot = false
+
+[[metric]]
+id = "branch_instr_rate"
+name = "条件分支指令比例"
+category = "指令构成"
+expr = "100 * sim.counters.commit_branch / sim.stable.instrs"
+unit = "%"
+plot = false
+
+[[metric]]
+id = "jump_instr_rate"
+name = "跳转指令比例"
+category = "指令构成"
+expr = "100 * sim.counters.commit_jump / sim.stable.instrs"
+unit = "%"
+plot = false
+
+# ---------- PPA ----------
+[[metric]]
+id = "area"
+name = "面积"
+category = "PPA"
+expr = "ppa.stable.area_um2"
+unit = "µm²"
+dir = -1
+log = true
+summary = true
+
+[[metric]]
+id = "seq_area"
+name = "时序逻辑面积"
+category = "PPA"
+expr = "ppa.stable.seq_area_um2"
+unit = "µm²"
+dir = -1
+chart = "area"
+
+[[metric]]
+id = "fmax"
+name = "fmax"
+category = "PPA"
+expr = "ppa.stable.fmax_mhz"
+unit = "MHz"
+dir = 1
+log = true
+summary = true
+ref = "ppa.meta.syn_mhz"
+ref_name = "约束"
+
+[[metric]]
+id = "power"
+name = "功耗"
+category = "PPA"
+expr = "ppa.stable.power_mw"
+unit = "mW"
+dir = -1
+log = true
+summary = true
+note = "基于假定翻转率, 只适合相对比较"
+
+[[metric]]
+id = "wns"
+name = "WNS"
+category = "PPA"
+expr = "ppa.stable.wns_ns"
+unit = "ns"
+dir = 1
+
+[[metric]]
+id = "mips_mm2"
+name = "MIPS / mm²"
+category = "PPA"
+expr = "sim.stable.ipc * min(sim.meta.cpu_mhz, ppa.stable.fmax_mhz) / (ppa.stable.area_um2 / 1000000)"
+dir = 1
+log = true
+
+# ---------- 屏蔽的数据 ----------
+# 被屏蔽的数据不作为 job summary 的基线, 也不显示在页面中 (只列出原因). 只看最新这份定义中的列表.
+# [[exclude]]
+# commit = "d18ac40b"              # 至少 7 位
+# data = "sim-microbench-train"    # 省略时屏蔽该 commit 的全部数据
+# reason = "原因"
