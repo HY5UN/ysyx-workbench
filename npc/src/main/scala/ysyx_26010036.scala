@@ -121,6 +121,26 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
   // fencei
   ica.io.fenceiValid := exu.io.fenceiValid
 
+  
+
+  // 发射槽分类计数器
+  val tdValid   = idu.io.in.valid
+  val tdBeStall = stallEns(numStages - 3)
+  val tdLsuBusy = !lsu.io.in.ready
+  val tdLoadUse = rs1Stall || rs2Stall
+  Perf.seq(
+    "td",
+    true.B,
+    Seq(
+      "issue"    -> (tdValid && !tdBeStall && !idu.io.raw.stall),
+      "be_lsu"   -> (tdValid && tdBeStall && tdLsuBusy),
+      "be_mdu"   -> (tdValid && tdBeStall && !tdLsuBusy),
+      "raw_load" -> (tdValid && !tdBeStall && tdLoadUse),
+      "raw_csr"  -> (tdValid && !tdBeStall && !tdLoadUse && csrStall),
+      "fe_empty" -> !tdValid
+    )
+  )
+
 
   // 仿真专用: difftest 与性能计数器, 各模块内部登记, 这里统一收集 (ENABLE_DPIC=0 时不生成)
   if (Sim.enabled) {

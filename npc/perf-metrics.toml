@@ -66,6 +66,65 @@ category = "核心性能"
 expr = "sim.stable.instrs"
 plot = true
 
+# ---------- 周期分解 ----------
+# 发射槽分类 (ID -> EX 边界): 每拍恰好归入一类, 各项之和 = 100%
+# 某一类的占比 = 完全消除该类阻塞的收益上限
+[[metric]]
+id = "td_issue"
+name = "发射占比"
+category = "周期分解"
+expr = "100 * sim.counters.td_issue / sim.stable.cycles"
+unit = "%"
+dir = 1
+note = "≈ 发射含错误路径; 同图其余曲线为各类阻塞, 各项之和 = 100%"
+
+[[metric]]
+id = "td_fe_empty"
+name = "前端为空"
+category = "周期分解"
+expr = "100 * sim.counters.td_fe_empty / sim.stable.cycles"
+unit = "%"
+dir = -1
+chart = "td_issue"
+
+[[metric]]
+id = "td_be_lsu"
+name = "LSU 反压"
+category = "周期分解"
+expr = "100 * sim.counters.td_be_lsu / sim.stable.cycles"
+unit = "%"
+dir = -1
+chart = "td_issue"
+
+[[metric]]
+id = "td_be_mdu"
+name = "MDU 反压"
+category = "周期分解"
+expr = "100 * sim.counters.td_be_mdu / sim.stable.cycles"
+unit = "%"
+dir = -1
+chart = "td_issue"
+
+[[metric]]
+id = "td_raw_load"
+name = "load-use 阻塞"
+category = "周期分解"
+expr = "100 * sim.counters.td_raw_load / sim.stable.cycles"
+unit = "%"
+dir = -1
+chart = "td_issue"
+
+[[metric]]
+id = "td_raw_csr"
+name = "CSR 阻塞"
+category = "周期分解"
+expr = "100 * sim.counters.td_raw_csr / sim.stable.cycles"
+unit = "%"
+dir = -1
+chart = "td_issue"
+
+
+
 # ---------- 微架构 ----------
 [[metric]]
 id = "icache_hit"
