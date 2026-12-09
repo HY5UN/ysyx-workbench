@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 生成 job summary, 并把本次结果归档到 $ARCHIVE_BRANCH 分支的 runs/<commit>/.
+# 生成 job summary, 并把本次结果与本 commit 的指标定义 (npc/perf-metrics.toml -> metrics.toml)
+# 归档到 $ARCHIVE_BRANCH 分支的 runs/<commit>/.
 # 由 .github/workflows/perf.yml 与 perf-cloud.yml 在仓库根目录调用, 即使前面的步骤失败也要运行.
 #
 # 环境变量:
@@ -33,9 +34,16 @@ if [ -n "$note" ]; then
     printf '%s\n' "$note" | sed 's/^/- /'; echo; } >> "$summary"
 fi
 
-# <commit> <name>: 归档中该数据是否被手动屏蔽 (标记文件见 npc/doc/perf-ci.md 4.2)
+# 本 commit 的指标定义; 历史 commit 重新运行时可能没有
+defs=npc/perf-metrics.toml
+[ -e "$defs" ] || { echo "::warning::$defs 不存在, 不计算关键指标, 也不检查屏蔽"; defs=; }
+if [ -n "$defs" ] && ! python3 npc/scripts/perf_metrics.py check "$defs" >/dev/null; then
+  echo "::error::$defs 有误, 见上一行"; defs=
+fi
+
+# <commit> <name>: 该数据是否被本 commit 指标定义中的 [[exclude]] 屏蔽 (npc/doc/perf-ci.md 4.2)
 excluded() {
-  [ -e "$data/runs/$1/excluded" ] || [ -e "$data/runs/$1/$2.excluded" ]
+  [ -n "$defs" ] && python3 npc/scripts/perf_metrics.py excluded "$defs" "$1" "$2" >/dev/null
 }
 
 # 同一 commit 的 PPA 数据, 用于检查仿真假定的频率: 本次产生的优先, 否则用已归档的
@@ -61,14 +69,25 @@ for name in $names; do
     fi
     continue
   fi
-  # 基线: 沿第一父提交向上找最近一个有同名数据且未被手动屏蔽的 commit
+  # 基线: 沿第一父提交向上找最近一个有同名数据且未被屏蔽的 commit; 基线的关键指标按它自己归档的定义计算
   opts=()
+  [ -n "$defs" ] && opts=(--metrics "$defs")
   for c in $(git rev-list --first-parent --skip=1 --max-count=200 "$GITHUB_SHA"); do
-    if [ -f "$data/runs/$c/$name.json" ] && ! excluded "$c" "$name"; then opts=(--base "$data/runs/$c/$name.json"); break; fi
+    if [ -f "$data/runs/$c/$name.json" ] && ! excluded "$c" "$name"; then
+      opts+=(--base "$data/runs/$c/$name.json")
+      [ -e "$data/runs/$c/metrics.toml" ] && opts+=(--base-metrics "$data/runs/$c/metrics.toml")
+      break
+    fi
   done
   if excluded "$GITHUB_SHA" "$name"; then
     echo "> [!NOTE]" >> "$summary"
-    echo "> 本 commit 的 $name 已被手动屏蔽, 重新归档后仍不显示在 dashboard 中; 数据正常时删除 \`runs/$GITHUB_SHA/\` 中的 \`excluded\` / \`$name.excluded\` 取消" >> "$summary"
+    echo "> 本 commit 的 $name 被 \`$defs\` 中的 \`[[exclude]]\` 屏蔽, 归档后不显示在 dashboard 中" >> "$summary"
+    echo >> "$summary"
+  fi
+  # 同一 commit 中, 定义引用的字段应都在数据中
+  if [ -n "$defs" ] && ! python3 npc/scripts/perf_metrics.py check "$defs" --data "$f" --github 2>&1; then
+    echo "> [!WARNING]" >> "$summary"
+    echo "> \`$defs\` 引用了 $name 中没有的字段, 相关指标不显示, 见 report 步骤的警告" >> "$summary"
     echo >> "$summary"
   fi
   if [[ $name == sim-* && -n $ppa_ref ]]; then opts+=(--ppa "$ppa_ref"); fi
@@ -86,12 +105,13 @@ done
 # 只归档 master 上的结果; 同一 commit 重新运行时覆盖
 [ $archived = 1 ] && [ "$GITHUB_REF" = refs/heads/master ] || exit 0
 git log -1 --format='%H%n%ad%n%n%B' "$GITHUB_SHA" > "$data/runs/$GITHUB_SHA/commit.txt"
+[ -n "$defs" ] && cp "$defs" "$data/runs/$GITHUB_SHA/metrics.toml"
 git -C "$data" add runs
 git -C "$data" diff --cached --quiet && exit 0
 git -C "$data" "${ci_git[@]}" commit -q -m "perf: $(git log -1 --format='%h %s' "$GITHUB_SHA")"
 
 # 两个 workflow 可能同时归档同一 commit: 推送被拒时变基到远端最新再试.
-# 双方写入不同的文件, commit.txt 内容相同, 变基不会冲突
+# 双方写入不同的文件, commit.txt 与 metrics.toml 内容相同, 变基不会冲突
 for i in 1 2 3 4 5; do
   if git -C "$data" "${auth[@]}" push -q origin "HEAD:refs/heads/$ARCHIVE_BRANCH"; then
     echo "已归档到 $ARCHIVE_BRANCH:runs/$GITHUB_SHA/"

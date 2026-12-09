@@ -9,9 +9,12 @@
 的 dashboard job); 本地预览时先 git fetch origin perf-data, 再运行本脚本并打开 <dir>/index.html.
 
 只从 git 对象读取, 不需要检出 perf-data 分支. 归档布局见 .github/scripts/report.sh:
-runs/<commit>/<name>.json 与 runs/<commit>/commit.txt (第一行 commit, 第二行日期, 空行后为 commit message).
-手动屏蔽 (在 GitHub 网页上增删标记文件, 见 npc/doc/perf-ci.md 4.2): runs/<commit>/excluded 屏蔽该 commit 的全部数据, runs/<commit>/<name>.excluded
-只屏蔽 <name>.json; 文件内容为原因. 被屏蔽的数据不进入页面, 只列出原因.
+runs/<commit>/<name>.json, runs/<commit>/metrics.toml (该 commit 的指标定义),
+runs/<commit>/commit.txt (第一行 commit, 第二行日期, 空行后为 commit message).
+
+指标定义 (npc/perf-metrics.toml, 解析见 perf_metrics.py): 画哪些指标及其名称、类别等取 --order-ref 处的定义;
+各 commit 的指标值按该 commit 归档的定义计算 (没有归档时读该 commit 中的 npc/perf-metrics.toml), 由页面求值.
+最新定义中 [[exclude]] 屏蔽的数据不进入页面, 只列出原因.
 """
 import argparse
 import datetime
@@ -20,14 +23,23 @@ import os
 import subprocess
 import sys
 
+import perf_metrics
+
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "perf_dashboard.html")
 PLACEHOLDER = "__PERF_DATA__"
-EXCLUDE_ALL = "excluded"
-EXCLUDE_SUFFIX = ".excluded"
+DEF_NAME = "metrics.toml"
+# 页面用到的指标字段; 公式只给 AST, 原文用于显示
+PAGE_KEYS = ("id", "name", "category", "expr", "unit", "dir", "plot", "log", "summary", "chart", "ref_name", "note", "src", "ast", "ref_ast")
 
 
 def git(*args):
     return subprocess.run(["git", *args], check=True, capture_output=True).stdout
+
+
+def git_show(ref, path):
+    """读取 <ref>:<path>, 不存在时返回 None"""
+    r = subprocess.run(["git", "show", f"{ref}:{path}"], capture_output=True)
+    return r.stdout.decode("utf-8") if r.returncode == 0 else None
 
 
 def read_blobs(oids):
@@ -59,7 +71,7 @@ def parse_commit_txt(text):
     return {"date": date, "date_raw": date_raw, "subject": subject, "message": message, "perf": perf}
 
 
-def load_runs(data_ref):
+def load_runs(data_ref, latest):
     try:
         listing = git("ls-tree", "-r", data_ref, "--", "runs").decode()
     except subprocess.CalledProcessError as e:
@@ -73,28 +85,49 @@ def load_runs(data_ref):
         entries.append((parts[1], parts[2], meta.split()[2]))
     blobs = read_blobs(sorted({oid for _, _, oid in entries}))
 
-    runs, markers = {}, {}  # markers: sha -> {数据名或 "*": 原因}
+    runs, def_text = {}, {}
     for sha, fname, oid in entries:
         run = runs.setdefault(sha, {"sha": sha, "short": sha[:8], "files": {}, "excluded": {}})
         text = blobs[oid].decode("utf-8", errors="replace")
         if fname == "commit.txt":
             run.update(parse_commit_txt(text))
-        elif fname == EXCLUDE_ALL or fname.endswith(EXCLUDE_SUFFIX):
-            name = "*" if fname == EXCLUDE_ALL else fname[:-len(EXCLUDE_SUFFIX)]
-            markers.setdefault(sha, {})[name] = text.strip()
+        elif fname == DEF_NAME:
+            def_text[sha] = text
         elif fname.endswith(".json") and not fname.endswith(".failed.json"):
+            name = fname[:-5]
+            reason = perf_metrics.exclusion(latest, sha, name)
+            if reason is not None:  # 屏蔽的数据不进入页面, 只在 excluded 中记下原因
+                run["excluded"][name] = reason
+                continue
             try:
-                run["files"][fname[:-5]] = json.loads(text)
+                run["files"][name] = json.loads(text)
             except json.JSONDecodeError as e:
                 print(f"perf_dashboard.py: 跳过 runs/{sha}/{fname}: {e}", file=sys.stderr)
-    # 屏蔽的数据不进入页面, 只在 excluded 中记下原因
-    for sha, m in markers.items():
-        run = runs[sha]
-        for name in list(run["files"]):
-            if "*" in m or name in m:
-                run["files"].pop(name)
-                run["excluded"][name] = m.get(name, m.get("*", ""))
-    return [r for r in runs.values() if r["files"] or r["excluded"]]
+    runs = [r for r in runs.values() if r["files"] or r["excluded"]]
+
+    # 各 commit 的定义去重后放在 defs 中, run["def"] 为下标; 只保留求值需要的 id -> AST
+    defs, index = [], {}
+    for r in runs:
+        text = def_text.get(r["sha"])
+        r["def_source"] = "archive"
+        if text is None:
+            text = git_show(r["sha"], perf_metrics.REPO_PATH)
+            r["def_source"] = "commit" if text is not None else None
+        r["def"] = None
+        if text is None:
+            continue
+        if text not in index:
+            try:
+                parsed = perf_metrics.parse_def(text, strict=False)
+                index[text] = len(defs)
+                defs.append({m["id"]: m["ast"] for m in parsed["metrics"]})
+            except perf_metrics.DefError as e:
+                print(f"perf_dashboard.py: {r['short']} 的指标定义无法解析, 该 commit 不计算指标: {e}", file=sys.stderr)
+                index[text] = None
+        r["def"] = index[text]
+        if r["def"] is None:
+            r["def_source"] = None
+    return runs, defs
 
 
 def first_parent_order(ref):
@@ -112,9 +145,21 @@ def main():
     ap.add_argument("--data-ref", default="origin/perf-data", help="归档分支的 ref (默认 origin/perf-data)")
     ap.add_argument("--order-ref", default="HEAD", help="按此 ref 的 first-parent 历史排序 (默认 HEAD)")
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""), help="owner/repo, 用于生成 commit 链接")
+    ap.add_argument("--metrics", help="最新的指标定义文件; 默认读取 --order-ref 中的 " + perf_metrics.REPO_PATH)
     args = ap.parse_args()
 
-    runs = load_runs(args.data_ref)
+    try:
+        if args.metrics:
+            latest, latest_src = perf_metrics.load_def(args.metrics), args.metrics
+        else:
+            text = git_show(args.order_ref, perf_metrics.REPO_PATH)
+            if text is None:
+                sys.exit(f"perf_dashboard.py: {args.order_ref} 中没有 {perf_metrics.REPO_PATH}")
+            latest, latest_src = perf_metrics.parse_def(text), f"{args.order_ref}:{perf_metrics.REPO_PATH}"
+    except perf_metrics.DefError as e:
+        sys.exit(f"perf_dashboard.py: 最新的指标定义有误: {e}")
+
+    runs, defs = load_runs(args.data_ref, latest)
     order = first_parent_order(args.order_ref)
     for r in runs:
         r["order"] = order.get(r["sha"])  # 不在 first-parent 历史上时为 null, 排在最后
@@ -126,6 +171,9 @@ def main():
         "data_ref": args.data_ref,
         "data_commit": git("rev-parse", args.data_ref).decode().strip(),
         "order_ref": args.order_ref,
+        "metrics_src": latest_src,
+        "metrics": [{k: m[k] for k in PAGE_KEYS if k in m} for m in latest["metrics"]],
+        "defs": defs,
         "runs": runs,
     }
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
@@ -142,8 +190,10 @@ def main():
         f.write(template.replace(PLACEHOLDER, text.replace("<", "\\u003c")))
     unordered = sum(r["order"] is None for r in runs)
     excluded = sum(len(r["excluded"]) for r in runs)
+    no_def = sum(r["def"] is None for r in runs)
     print(f"{len(runs)} 个 commit 的数据 -> {args.out}/index.html"
           + (f", 屏蔽了 {excluded} 份" if excluded else "")
+          + (f", {no_def} 个 commit 没有指标定义" if no_def else "")
           + (f" ({unordered} 个不在 {args.order_ref} 的 first-parent 历史上)" if unordered else ""))
 
 

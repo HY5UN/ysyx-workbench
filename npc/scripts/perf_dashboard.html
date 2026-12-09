@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   NPC 性能 dashboard 的页面模板. 由 perf_dashboard.py 把数据填入下方 #perf-data 中的占位符后输出为 index.html,
-  不要直接打开本文件. 数据格式见 perf_dashboard.py; 各 JSON 的字段见 npc/scripts/perf_report.py.
+  不要直接打开本文件. 数据格式见 perf_dashboard.py; 指标来自 npc/perf-metrics.toml, 公式 AST 的求值规则见 perf_metrics.py.
 -->
 <html lang="zh-CN">
 <head>
@@ -226,61 +226,59 @@ const P = r => r.files[state.ppa];
 const visible = () => RUNS.filter(r => S(r) || P(r));
 
 // ---------- 指标 ----------
+// DATA.metrics: 最新的指标定义 (画什么、名称、类别等); DATA.defs[run.def]: 该 commit 自己的定义, id -> 公式 AST
 const C = (d, k) => d?.counters?.[k];
 const ST = (d, k) => d?.stable?.[k];
 const pct = x => (x == null ? null : x * 100);
-const M = {
-  ipc:        { label: "IPC", dir: 1, src: "sim", get: r => ST(S(r), "ipc") },
-  time:       { label: "执行时间", unit: "ms", dir: -1, src: "sim", get: r => frac(ST(S(r), "time_us"), 1000) },
-  time_fmax:  { label: "折算执行时间", unit: "ms", dir: -1, src: "both", get: r => {
-                  const cyc = ST(S(r), "cycles"), f = Math.min(S(r)?.meta?.cpu_mhz ?? Infinity, ST(P(r), "fmax_mhz") ?? Infinity);
-                  return isNum(cyc) && Number.isFinite(f) ? cyc / f / 1000 : null; } },
-  cycles:     { label: "周期数", dir: -1, src: "sim", get: r => ST(S(r), "cycles") },
-  instrs:     { label: "指令数", dir: 0, src: "sim", get: r => ST(S(r), "instrs") },
-  icache_hit: { label: "icache 命中率", unit: "%", dir: 1, src: "sim", get: r => { const x = frac(C(S(r), "icache_misses"), C(S(r), "ifu_fetched")); return x == null ? null : 100 - x * 100; } },
-  bp_acc:     { label: "分支预测准确率", unit: "%", dir: 1, src: "sim", get: r => { const x = frac(C(S(r), "bp_mispredicts"), C(S(r), "bp_branches")); return x == null ? null : 100 - x * 100; } },
-  mpki:       { label: "分支 MPKI", dir: -1, src: "sim", get: r => frac(C(S(r), "bp_mispredicts"), frac(ST(S(r), "instrs"), 1000)) },
-  raw_stall:  { label: "RAW 阻塞占比", unit: "%", dir: -1, src: "sim", get: r => pct(frac(C(S(r), "idu_raw_stall"), ST(S(r), "cycles"))) },
-  lsu_stall:  { label: "LSU 阻塞占比", unit: "%", dir: -1, src: "sim", get: r => pct(frac(C(S(r), "lsu_stall"), ST(S(r), "cycles"))) },
-  idu_empty:  { label: "前端供给不足", unit: "%", dir: -1, src: "sim", get: r => pct(frac(C(S(r), "idu_empty"), ST(S(r), "cycles"))) },
-  refill:     { label: "icache 平均缺失代价", unit: "周期", dir: -1, src: "sim", get: r => frac(C(S(r), "icache_refill_cycles"), C(S(r), "icache_misses")) },
-  load_lat:   { label: "平均读访存周期", unit: "周期", dir: -1, src: "sim", get: r => frac(C(S(r), "lsu_read_cycles"), C(S(r), "lsu_reads")) },
-  area:       { label: "总面积", unit: "µm²", dir: -1, src: "ppa", get: r => ST(P(r), "area_um2") },
-  seq_area:   { label: "时序逻辑", unit: "µm²", dir: -1, src: "ppa", get: r => ST(P(r), "seq_area_um2") },
-  fmax:       { label: "fmax", unit: "MHz", dir: 1, src: "ppa", get: r => ST(P(r), "fmax_mhz") },
-  power:      { label: "功耗", unit: "mW", dir: -1, src: "ppa", get: r => ST(P(r), "power_mw") },
-  wns:        { label: "WNS", unit: "ns", dir: 1, src: "ppa", get: r => ST(P(r), "wns_ns") },
-  mips_mm2:   { label: "MIPS / mm²", dir: 1, src: "both", get: r => {
-                  const s = S(r), f = Math.min(s?.meta?.cpu_mhz ?? Infinity, ST(P(r), "fmax_mhz") ?? Infinity);
-                  const mips = isNum(ST(s, "ipc")) && Number.isFinite(f) ? ST(s, "ipc") * f : null;
-                  return frac(mips, frac(ST(P(r), "area_um2"), 1e6)); } },
-};
-const SECTIONS = [
-  { title: "核心性能", charts: [
-    { id: "ipc", title: "IPC", formula: "stable.ipc", series: ["ipc"] },
-    { id: "time", title: "执行时间 (ms)", formula: "stable.time_us，按假定的 CPU 频率", series: ["time"], log: true },
-    { id: "time_fmax", title: "折算执行时间 (ms)", formula: "cycles ÷ min(cpu_mhz, fmax)", series: ["time_fmax"], log: true },
-    { id: "cycles", title: "周期数", formula: "stable.cycles", series: ["cycles"], log: true },
-  ] },
-  { title: "微架构", charts: [
-    { id: "icache_hit", title: "icache 命中率 (%)", formula: "1 − icache_misses ÷ ifu_fetched", series: ["icache_hit"] },
-    { id: "bp_acc", title: "分支预测准确率 (%)", formula: "1 − bp_mispredicts ÷ bp_branches", series: ["bp_acc"] },
-    { id: "mpki", title: "分支 MPKI", formula: "bp_mispredicts × 1000 ÷ instrs", series: ["mpki"] },
-    { id: "idu_empty", title: "前端供给不足 (%)", formula: "idu_empty ÷ cycles", series: ["idu_empty"] },
-    { id: "raw_stall", title: "RAW 阻塞占比 (%)", formula: "idu_raw_stall ÷ cycles", series: ["raw_stall"] },
-    { id: "lsu_stall", title: "LSU 阻塞占比 (%)", formula: "lsu_stall ÷ cycles", series: ["lsu_stall"] },
-    { id: "refill", title: "icache 平均缺失代价 (周期)", formula: "icache_refill_cycles ÷ icache_misses", series: ["refill"], log: true },
-    { id: "load_lat", title: "平均读访存周期", formula: "lsu_read_cycles ÷ lsu_reads", series: ["load_lat"], log: true },
-  ] },
-  { title: "PPA", charts: [
-    { id: "area", title: "面积 (µm²)", formula: "stable.area_um2 / seq_area_um2", series: ["area", "seq_area"], log: true },
-    { id: "fmax", title: "fmax (MHz)", formula: "stable.fmax_mhz，虚线为约束频率", series: ["fmax"], log: true, ref: "syn" },
-    { id: "power", title: "功耗 (mW)", formula: "stable.power_mw", series: ["power"], log: true },
-    { id: "wns", title: "WNS (ns)", formula: "stable.wns_ns", series: ["wns"] },
-    { id: "mips_mm2", title: "MIPS / mm²", formula: "ipc × min(cpu_mhz, fmax) ÷ area", series: ["mips_mm2"], log: true },
-  ] },
-  { title: "自定义计数器", charts: [{ id: "custom", title: "", formula: "", series: ["custom"], custom: true }] },
-];
+// 与 perf_metrics.evaluate 相同: 字段缺失或非数字、除数为 0 时为 null; min / max 忽略 null
+function evalAst(n, d) {
+  switch (n[0]) {
+    case "n": return n[1];
+    case "v": { const v = d[n[1]]?.[n[2]]?.[n[3]]; return isNum(v) ? v : null; }
+    case "neg": { const v = evalAst(n[1], d); return v == null ? null : -v; }
+    case "min": case "max": { const vs = n.slice(1).map(c => evalAst(c, d)).filter(v => v != null); return vs.length ? Math[n[0]](...vs) : null; }
+  }
+  const a = evalAst(n[1], d), b = evalAst(n[2], d);
+  if (a == null || b == null) return null;
+  const v = n[0] === "+" ? a + b : n[0] === "-" ? a - b : n[0] === "*" ? a * b : b !== 0 ? a / b : null;
+  return isNum(v) ? v : null;
+}
+const DEF_KEYS = DATA.defs.map(d => Object.fromEntries(Object.entries(d).map(([id, ast]) => [id, JSON.stringify(ast)])));
+const defKey = (r, id) => (r.def == null ? null : DEF_KEYS[r.def][id] ?? null);
+const runData = r => ({ sim: S(r), ppa: P(r) });
+const evalMetric = (r, id) => { const ast = r.def == null ? null : DATA.defs[r.def][id]; return ast ? evalAst(ast, runData(r)) : null; };
+const M = Object.fromEntries(DATA.metrics.map(d => [d.id,
+  { id: d.id, label: d.name, unit: d.unit, dir: d.dir, src: d.src, expr: d.expr, get: r => evalMetric(r, d.id) }]));
+const label = m => m.label + (m.unit ? ` (${m.unit})` : "");
+const SUMMARY = DATA.metrics.filter(d => d.summary).map(d => d.id);
+// 每个 plot 且没有 chart 的指标一张图, chart 指向它的指标作为同图的其他曲线; 按类别首次出现的顺序分节
+const SECTIONS = (() => {
+  const secs = [], byCat = {};
+  for (const d of DATA.metrics) {
+    if (!d.plot || d.chart) continue;
+    if (!byCat[d.category]) secs.push(byCat[d.category] = { title: d.category, charts: [] });
+    const series = [d.id, ...DATA.metrics.filter(x => x.plot && x.chart === d.id).map(x => x.id)];
+    const formula = series.length > 1 ? series.map(id => `${M[id].label}: ${M[id].expr}`).join("；") : d.expr;
+    byCat[d.category].charts.push({ id: "m-" + d.id, title: label(M[d.id]), formula: formula + (d.note ? `（${d.note}）` : ""),
+      series, log: d.log, ref: d.ref_ast ? { ast: d.ref_ast, name: d.ref_name || "参考", unit: d.unit } : null });
+  }
+  secs.push({ title: "自定义计数器", charts: [{ id: "custom", title: "", formula: "", series: ["custom"], custom: true }] });
+  return secs;
+})();
+// 与上一个有值的 commit 相比, 指标 m 在 run 处的公式是否改变 (两者都有定义时). 结果取决于所选数据集, renderAll 时清空缓存
+const defChangeCache = new Map();
+function defChanged(m, run) {
+  if (!m.id) return false;
+  const key = m.id + "|" + run.sha;
+  if (!defChangeCache.has(key)) defChangeCache.set(key, computeDefChanged(m, run));
+  return defChangeCache.get(key);
+}
+function computeDefChanged(m, run) {
+  if (m.get(run) == null) return false;
+  const vis = visible(), prev = vis.slice(0, Math.max(vis.indexOf(run), 0)).reverse().find(r => m.get(r) != null);
+  const a = prev && defKey(prev, m.id), b = defKey(run, m.id);
+  return !!(a && b && a !== b);
+}
 
 // 自定义计数器: "sim.<key>" 或 "ppa.<key>"
 function counterKeys() {
@@ -301,7 +299,7 @@ function customMetric() {
     return isNum(v) ? v : null;
   };
   const suffix = { raw: "", kinstr: " / 千条指令", cycle: " / 周期 (%)" }[norm];
-  return { label: key + suffix, dir: 0, src, get };
+  return { label: key + suffix, dir: 0, src: [src], get };
 }
 const metric = id => (id === "custom" ? customMetric() : M[id]);
 
@@ -310,32 +308,24 @@ const CONDITIONS = {
   sim: ["bench", "args", "cpu_mhz", "dev_mhz", "soc_delay_r"],
   ppa: ["syn_mhz", "pdk", "power_toggle", "syn_flatten", "yosys_version", "ieda_version"],
 };
-// 与上一个有同名数据的 commit 相比: {sim: [...], ppa: [...], params: [...]}. 结果取决于所选数据集, renderAll 时清空缓存
+// 与上一个有同名数据的 commit 相比: {sim: [...], ppa: [...], params: [...], defs: [公式改变的指标]}. 结果取决于所选数据集, renderAll 时清空缓存
 const changesCache = new Map();
 function changesOf(run) {
   if (!changesCache.has(run.sha)) changesCache.set(run.sha, computeChanges(run));
   return changesCache.get(run.sha);
 }
 function computeChanges(run) {
-  const out = { sim: [], ppa: [], params: [] };
+  const out = { sim: [], ppa: [], params: [], defs: Object.values(M).filter(m => defChanged(m, run)).map(m => m.label) };
   const vis = visible(), i = vis.indexOf(run);
   for (const [kind, pick] of [["sim", S], ["ppa", P]]) {
     const cur = pick(run);
     if (!cur) continue;
     const prev = vis.slice(0, Math.max(i, 0)).reverse().find(r => pick(r));
     if (!prev) continue;
-    if (pick(prev).schema !== cur.schema) out[kind].push(`schema: ${fmt(pick(prev).schema)} → ${fmt(cur.schema)}`);
+    if (pick(prev).schema !== cur.schema) out[kind].push(`数据格式 schema: ${fmt(pick(prev).schema)} → ${fmt(cur.schema)}`);
     for (const k of CONDITIONS[kind]) {
       const a = pick(prev).meta?.[k], b = cur.meta?.[k];
       if (a !== b) out[kind].push(`${k}: ${fmt(a)} → ${fmt(b)}`);
-    }
-    // 同一 schema 内冻结计数器 (非 dbg_) 的集合应相同; 不同说明是冻结前的数据, 计数器语义可能不同
-    if (kind === "sim") {
-      const keys = d => new Set(Object.keys(d.counters || {}).filter(k => !k.startsWith("dbg_")));
-      const ka = keys(pick(prev)), kb = keys(cur);
-      const added = [...kb].filter(k => !ka.has(k)), removed = [...ka].filter(k => !kb.has(k));
-      if (added.length || removed.length)
-        out.sim.push(`冻结计数器集合不同（${[...added.map(k => "+" + k), ...removed.map(k => "−" + k)].join(" ")}）`);
     }
     if (kind === "sim") {
       const pa = pick(prev).params || {}, pb = cur.params || {};
@@ -346,8 +336,8 @@ function computeChanges(run) {
 }
 function warningsOf(run) {
   const w = [], s = S(run), p = P(run);
-  for (const [n, d] of Object.entries(run.files)) if (d.schema !== 1) w.push(`${n}: schema ${fmt(d.schema)}，页面按 schema 1 解析`);
-  for (const [n, why] of Object.entries(run.excluded || {})) w.push(`${n} 已手动屏蔽` + (why ? `：${why}` : ""));
+  if (run.def == null) w.push("没有该 commit 的指标定义，不计算指标");
+  for (const [n, why] of Object.entries(run.excluded || {})) w.push(`${n} 已在指标定义中屏蔽` + (why ? `：${why}` : ""));
   if (s && s.meta?.result && s.meta.result !== "good_trap") w.push(`仿真结果为 ${s.meta.result}`);
   const fmax = ST(p, "fmax_mhz"), syn = p?.meta?.syn_mhz;
   if (isNum(fmax) && isNum(syn) && fmax < syn) w.push(`fmax ${fmt(fmax)} MHz 低于约束频率 ${syn} MHz，执行时间偏乐观`);
@@ -355,6 +345,7 @@ function warningsOf(run) {
   const ch = changesOf(run);
   if (ch.sim.length) w.push("仿真条件变化，不可直接比较：" + ch.sim.join("，"));
   if (ch.ppa.length) w.push("综合条件变化，不可直接比较：" + ch.ppa.join("，"));
+  if (ch.defs.length) w.push("指标公式与上一个 commit 不同：" + ch.defs.join("，"));
   return w;
 }
 
@@ -367,9 +358,10 @@ const xs = () => (state.x === "order" ? visible() : visible().filter(r => r.date
 function tooltipHtml(run, rows) {
   let h = `<div class="tt"><div class="h"><b class="mono">${esc(run.short)}</b> · ${esc(fmtDate(run.date))}</div>`;
   h += `<div class="s">${esc(run.subject || "")}</div>`;
-  for (const { color, name, value, d } of rows) {
+  for (const { color, name, value, d, changed } of rows) {
     h += `<div class="row"><span class="key" style="background:${color}"></span><span class="val">${esc(fmt(value))}</span>`
        + `<span class="muted">${esc(name)}</span>${d && d.text ? `<span class="${d.cls}">${esc(d.text)}</span>` : ""}</div>`;
+    if (changed) h += `<div class="note">公式与上一个 commit 不同，变化不可直接比较</div>`;
   }
   for (const p of run.perf || []) h += `<div class="note">Perf: ${esc(p)}</div>`;
   return h + "</div>";
@@ -425,7 +417,8 @@ function buildOption(def) {
         const rows = ps.map(p => {
           const m = metrics[p.seriesIndex], v = m.get(run), vis = visible();
           const prev = vis.slice(0, vis.indexOf(run)).reverse().find(r => m.get(r) != null);
-          return { color: colors[p.seriesIndex], name: m.label + (m.unit ? ` (${m.unit})` : ""), value: v, d: prev ? delta(m.get(prev), v, m.dir) : null };
+          return { color: colors[p.seriesIndex], name: label(m), value: v, d: prev ? delta(m.get(prev), v, m.dir) : null,
+                   changed: defChanged(m, run) };
         }).filter(r => r.value != null);
         return rows.length ? tooltipHtml(run, rows) : "";
       },
@@ -437,17 +430,19 @@ function buildOption(def) {
 
 function markLines(def, runs, ink2, muted) {
   const data = [], shown = new Set(runs.map(r => r.sha));
-  const src = new Set(def.series.map(id => metric(id).src));
+  const metrics = def.series.map(metric), src = new Set(metrics.flatMap(m => m.src));
   for (const r of runs) {
-    const ch = changesOf(r);
-    if (((src.has("sim") || src.has("both")) && ch.sim.length) || ((src.has("ppa") || src.has("both")) && ch.ppa.length))
-      data.push({ xAxis: xVal(r, runs), lineStyle: { color: muted, type: [2, 3], width: 1 }, label: { formatter: "条件变化", color: muted, fontSize: 10, position: "insideEndTop" } });
+    const ch = changesOf(r), marks = [];
+    if ((src.has("sim") && ch.sim.length) || (src.has("ppa") && ch.ppa.length)) marks.push("条件变化");
+    if (metrics.some(m => defChanged(m, r))) marks.push("定义变化");
+    if (marks.length)
+      data.push({ xAxis: xVal(r, runs), lineStyle: { color: muted, type: [2, 3], width: 1 }, label: { formatter: marks.join(" · "), color: muted, fontSize: 10, position: "insideEndTop" } });
   }
   for (const [sha, name, color] of [[state.a, "A", muted], [state.b, "B", ink2]])
     if (sha && shown.has(sha)) data.push({ xAxis: xVal(BY_SHA[sha], runs), lineStyle: { color, type: "dashed", width: 1 }, label: { formatter: name, color, fontSize: 11, fontWeight: 600, position: "end" } });
-  if (def.ref === "syn") {
-    const syn = [...runs].reverse().map(r => P(r)?.meta?.syn_mhz).find(isNum);
-    if (syn) data.push({ yAxis: syn, lineStyle: { color: muted, type: "dashed", width: 1 }, label: { formatter: `约束 ${syn} MHz`, color: muted, fontSize: 10, position: "insideEndTop" } });
+  if (def.ref) {
+    const v = [...runs].reverse().map(r => evalAst(def.ref.ast, runData(r))).find(isNum);
+    if (v != null) data.push({ yAxis: v, lineStyle: { color: muted, type: "dashed", width: 1 }, label: { formatter: `${def.ref.name} ${fmt(v)}${def.ref.unit ? " " + def.ref.unit : ""}`, color: muted, fontSize: 10, position: "insideEndTop" } });
   }
   return { silent: true, symbol: ["none", "none"], animation: false, data };
 }
@@ -523,12 +518,12 @@ function renderTiles() {
   const root = $("tiles"), a = BY_SHA[state.a], b = BY_SHA[state.b];
   root.textContent = "";
   if (!b) return;
-  for (const id of ["ipc", "time", "time_fmax", "icache_hit", "bp_acc", "area", "fmax", "power"]) {
+  for (const id of SUMMARY) {
     const m = M[id], vb = m.get(b), va = a ? m.get(a) : undefined;
     if (vb == null) continue;
     const d = a && va != null ? delta(va, vb, m.dir) : null;
     root.append(el("div", { class: "tile" },
-      el("div", { class: "k", text: m.label + (m.unit ? ` (${m.unit})` : "") }),
+      el("div", { class: "k", text: label(m) }),
       el("div", { class: "v", text: fmt(vb) }),
       el("div", { class: "d " + (d ? d.cls : "muted"), text: d ? d.text || "0" : "" })));
   }
@@ -570,7 +565,7 @@ function renderCompare() {
   };
   section(`汇总指标（仿真 ${state.sim || "—"}，PPA ${state.ppa || "—"}）`, Object.values(M).map(m => {
     const va = m.get(a) ?? undefined, vb = m.get(b) ?? undefined;
-    return { key: m.label + (m.unit ? ` (${m.unit})` : ""), va, vb, d: delta(va, vb, m.dir) };
+    return { key: label(m), va, vb, d: delta(va, vb, m.dir) };
   }).filter(r => r.va !== undefined || r.vb !== undefined));
   const files = [...new Set([...Object.keys(a.files), ...Object.keys(b.files)])].sort();
   for (const name of files) {
@@ -588,9 +583,9 @@ function renderCompare() {
 function renderRunsTable() {
   const table = $("runs-table");
   table.textContent = "";
-  const cols = ["ipc", "time", "time_fmax", "icache_hit", "bp_acc", "area", "fmax", "power"];
+  const cols = SUMMARY;
   table.append(el("thead", {}, el("tr", {}, el("th", { text: "" }), el("th", { text: "commit" }), el("th", { text: "日期" }),
-    el("th", { text: "说明" }), ...cols.map(id => el("th", { class: "num", text: M[id].label + (M[id].unit ? ` (${M[id].unit})` : "") })),
+    el("th", { text: "说明" }), ...cols.map(id => el("th", { class: "num", text: label(M[id]) })),
     el("th", { text: "提示" }))));
   const body = el("tbody");
   for (const r of [...visible()].reverse()) {
@@ -627,12 +622,13 @@ function renderSelection() {
 }
 function renderAll() {
   changesCache.clear();
+  defChangeCache.clear();
   defaultSelection();
   const vis = visible();
-  const schemas = new Set(RUNS.flatMap(r => Object.values(r.files).map(d => d.schema)));
   const msgs = [];
   if (!vis.length) msgs.push("所选数据集没有任何数据。");
-  if ([...schemas].some(s => s !== 1)) msgs.push(`归档中出现了 schema ${[...schemas].filter(s => s !== 1).join(", ")} 的数据，页面按 schema 1 解析，相关指标可能缺失。`);
+  const noDef = vis.filter(r => r.def == null).length;
+  if (noDef) msgs.push(`${noDef} 个 commit 没有指标定义，不计算指标，只能在自定义计数器与对比表中查看原始数据。`);
   const unordered = RUNS.filter(r => r.order == null).length;
   if (unordered) msgs.push(`${unordered} 个 commit 不在 ${DATA.order_ref} 的 first-parent 历史上，排在最后。`);
   $("banner").textContent = msgs.join(" ");
@@ -643,7 +639,7 @@ function renderAll() {
 }
 
 // ---------- 初始化 ----------
-$("meta").textContent = `${RUNS.length} 个 commit · 数据 ${DATA.data_ref}@${(DATA.data_commit || "").slice(0, 8)} · 生成于 ${fmtDate(DATA.generated)}`;
+$("meta").textContent = `${RUNS.length} 个 commit · 数据 ${DATA.data_ref}@${(DATA.data_commit || "").slice(0, 8)} · 指标定义 ${DATA.metrics_src} · 生成于 ${fmtDate(DATA.generated)}`;
 fillSelect($("f-sim"), [...SIM_NAMES.map(n => [n, n]), ["", "(无)"]], state.sim);
 fillSelect($("f-ppa"), [...PPA_NAMES.map(n => [n, n]), ["", "(无)"]], state.ppa);
 $("f-sim").onchange = e => { state.sim = e.target.value; renderAll(); };

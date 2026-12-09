@@ -10,9 +10,12 @@
 | `npc/csrc/utils/performance_event.cpp` | 仿真器写出 sim JSON（`perf_write_json`） |
 | `npc/src/main/scala/utils/Perf.scala` | 计数器与参数的声明、性能计数窗口、ebreak 时经 DPI-C 报告 |
 | `npc/scripts/ppa.py` | 从 yosys-sta 结果目录提取 PPA，写出 ppa JSON |
+| `npc/perf-metrics.toml` | 指标定义：各指标的公式、名称、类别、是否画图，以及屏蔽的数据，见 3.2 |
+| `npc/scripts/perf_metrics.py` | 解析指标定义、计算公式、检查定义与数据是否一致 |
 | `npc/scripts/perf_report.py` | 对比两份同 `kind` 的 JSON，输出 Markdown；本地也可用 |
 | `npc/scripts/perf_dashboard.py` / `.html` | 把 `perf-data` 的全部归档生成趋势页面（脚本 + 页面模板），见 4.3 |
 | `.github/workflows/perf-cloud.yml` | GitHub 托管 runner，当前使用的 CI |
+| `.github/workflows/perf-dashboard.yml` | 生成并部署趋势页面；由 perf-cloud 调用，或只改指标定义 / 页面时由 push 触发 |
 | `.github/workflows/perf.yml` | 自托管 runner（本机 WSL），当前停用（文件中注释掉了 push 触发），见 4.7 |
 | `.github/scripts/` | `fetch-deps.sh`（am-kernels / nvboard）、`report.sh`（报告与归档）、`install-mill.sh` |
 | `.github/actions/setup-tools` | 云端安装 oss-cad-suite、Java、mill，恢复 mill 依赖缓存 |
@@ -34,9 +37,56 @@ make perf BENCH=... ARGS=...                                  # 依次执行以�
   - `perf-ppa`：综合 / STA 失败或 `stable` 任一字段解析失败时不写出文件。
   - `fmax_mhz < PERF_CPU_MHZ` 只警告（性能数据偏乐观）。
 
-## 3. 数据格式
+## 3. 数据格式与指标定义
 
-字段定义、版本规则与关键指标的计算方式见 [perf-schema.md](perf-schema.md)。当前为 schema 1，计数器（`dbg_` 开头的诊断计数器除外）与参数的名字集合已冻结，任何增删都要升级 schema。
+### 3.1 JSON
+
+两种 JSON 以 `kind`（`"sim"` / `"ppa"`）区分：
+
+| 层 | 内容 |
+|---|---|
+| `meta` | 身份与运行 / 综合条件。sim 的 `bench`、`args`、`cpu_mhz`、`dev_mhz`、`soc_delay_r`，ppa 的 `syn_mhz`、`pdk`、`power_toggle`、`syn_flatten`、`yosys_version`、`ieda_version` 不同时数据不可直接比较，页面与 `perf_report.py` 按这些字段名标出条件变化，改名时同步修改两者 |
+| `stable` | 每份数据都有的汇总量：sim 的 `cycles`、`instrs`、`ipc`、`time_us`，ppa 的 `area_um2`、`seq_area_um2`、`fmax_mhz`、`wns_ns`、`tns_ns`、`power_mw` |
+| `counters` | 性能计数窗口内的原始计数（ppa 为其余提取结果），可随实现自由增删、改名。`dbg_` 前缀只是约定，表示语义绑定当前实现的诊断计数器 |
+| `params` | 仅 sim，设计参数（icache、BTB 配置等） |
+
+- 计数器在 RTL 中由 `Perf.acc` / `Perf.param` 声明，条件即定义，多数带注释说明含义。
+- `schema`（`performance_event.cpp` 的 `PERF_SCHEMA`，`ppa.py` 的 `SCHEMA`）只在 JSON 的整体结构（各层的组织方式、性能计数窗口的语义）改变时加 1，页面把它的变化标为条件变化。增删计数器 / 参数不改 `schema`。
+
+### 3.2 指标定义（npc/perf-metrics.toml）
+
+页面与 job summary 的指标都由定义文件中的公式从 JSON 计算。定义随每次归档存入 `perf-data` 的 `runs/<commit>/metrics.toml`，历史数据按各自 commit 的定义计算，不需要维护跨 commit 的兼容性：
+
+- 唯一的要求：同一个 commit 中，公式引用的字段都存在于该 commit 产生的 JSON 中。CI 归档时检查，缺少时在 job summary 中警告，相关指标不画点。本地用 `python3 npc/scripts/perf_metrics.py check [--data <json> ...]` 检查。
+- 计数器或公式的含义改变、与历史不可比时，给指标换一个 `id`；只换写法而含义不变时保留 `id`，页面在公式变化处标出“定义变化”。
+
+格式为 TOML，顶层 `format = 1`。**`[[metric]]`** 按文件中的顺序显示，页面按 `category` 首次出现的顺序分节：
+
+| 键 | 含义 |
+|---|---|
+| `id` | 必填，小写字母、数字、下划线（不能为 `custom`），唯一标识指标；不同 commit 的数据按 `id` 连成一条曲线 |
+| `name`、`category` | 必填，中文名称与所属类别 |
+| `expr` | 必填，公式：`+ - * /`、括号、数字、`min()` / `max()`；变量写成 `<sim\|ppa>.<stable\|counters\|meta\|params>.<键>`。字段缺失或不是数字、除数为 0 时结果为空（不画点）；`min` / `max` 忽略空参数 |
+| `unit` | 单位 |
+| `dir` | `1` 越大越好，`-1` 越小越好，`0`（默认）无好坏 |
+| `plot` | 是否画图，默认 `true`；`false` 时仍计算，出现在页面的对比表中 |
+| `log` | 允许对数纵轴 |
+| `summary` | 显示在页面顶部的卡片与 commit 表格中 |
+| `chart` | 另一个指标的 `id`：画在那个指标的图中 |
+| `ref`、`ref_name` | 水平参考线的公式与名称，取最新一个有值的 commit |
+| `note` | 图标题下的说明，如“≈”（计入了错误路径或统计点不同，有少量误差）、“依赖当前实现” |
+
+**`[[exclude]]`** 屏蔽异常数据：`commit`（至少 7 位哈希）、`data`（数据名如 `sim-microbench-train`、`ppa`，省略时为该 commit 的全部数据）、`reason`，见 4.2。
+
+各处读取哪一份定义：
+
+| 用途 | 定义 |
+|---|---|
+| 页面画哪些指标、名称、类别、单位、方向，以及屏蔽列表 | master 最新 commit 的 `npc/perf-metrics.toml` |
+| 某个 commit 的指标值 | `perf-data` 中的 `runs/<commit>/metrics.toml`；没有时用该 commit 中的 `npc/perf-metrics.toml`；都没有时不计算 |
+| job summary 的关键指标与屏蔽检查 | 本次用本 commit 的定义，基线用基线归档的定义 |
+
+2026-11-30（加入分支预测器）之前的 `db014a2f` 计数器集合不同，它归档的 `metrics.toml` 去掉了用不到的指标。
 
 ## 4. CI
 
@@ -48,8 +98,7 @@ make perf BENCH=... ARGS=...                                  # 依次执行以�
 | `sim` | 恢复上述缓存，逐项 `make perf-sim`，上传 artifact `data-sim`。`microbench:train` 约 30 分钟 |
 | `ppa` | 与上面并行。还原 yosys-sta，下载 iEDA / PDK（4.5），`make perf-ppa`，上传 `data-ppa` 和 `ppa-reports` |
 | `report` | `if: always()`，下载 `data-*` 后运行 `report.sh` |
-| `dashboard` | `report` 推送了新归档（输出 `archived=1`）或手动触发时勾选 `dashboard_only` 时运行，生成趋势页面并上传为 artifact `github-pages`，见 4.3 |
-| `deploy` | `dashboard` 成功后用 `actions/deploy-pages` 部署到 Pages。单独成一个 job：与上传在同一 job 时，部署偶尔查不到刚上传的 artifact |
+| `dashboard` | `report` 推送了新归档（输出 `archived=1`）时调用 `perf-dashboard.yml`（其中 `build` 生成页面并上传 artifact `github-pages`，`deploy` 部署到 Pages），见 4.3 |
 
 - 每个 job 上限 6 小时；单个 benchmark 必须在其内跑完，更长的只能放到自托管 runner（上限 5 天）。
 - 缓存（Actions → Caches）：`ysyxsoc-verilog-<gitlink>`、`oss-cad-suite-<tag>`、`mill-npc-<构建文件哈希>`。7 天未用或总量超 10 GB 时被清理；要强制重新生成 ysyxSoC Verilog，删除对应缓存即可。
@@ -59,25 +108,25 @@ make perf BENCH=... ARGS=...                                  # 依次执行以�
 - 应产生的数据：`PERF_PPA`（为空表示不做 PPA）与 `PERF_CASES` 每项一份；缺失的标记为失败。
 - 基线：沿第一父提交向上找最近一个在 `perf-data` 中有同名文件的 commit，每个文件分别查找。
 - commit message 中以 `Perf:` 开头的行作为本次预期列在报告最前。
-- 只归档 master 上 `meta.dirty = false` 的文件到 `runs/<完整哈希>/`，另写 `commit.txt`；重新运行覆盖。
-- 手动屏蔽：`runs/<commit>/excluded`（全部数据）或 `runs/<commit>/<名字>.excluded`（单份），内容为原因。被屏蔽的数据不作为基线，也不显示在趋势页面中（页面只列出原因）；文件本身保留，同一 commit 重新运行后仍然屏蔽。直接在 GitHub 网页上操作：
-  - 屏蔽：切到 `perf-data` 分支，进入 `runs/<commit>/`，Add file → Create new file，文件名填 `excluded` 或 `<名字>.excluded`，内容写原因，提交到 `perf-data`。
-  - 取消：打开标记文件，Delete file。
-  - 改完后页面不会自动更新（`perf-data` 中没有 workflow 文件，推送它不触发任何 workflow），需手动触发 perf-cloud 并勾选 `dashboard_only`。
-- 推送被拒时变基重试（两个 workflow 可能同时归档）。双方只能写不同的文件，否则变基冲突，见 4.7。
+- 只归档 master 上 `meta.dirty = false` 的文件到 `runs/<完整哈希>/`，另写 `commit.txt` 与本 commit 的指标定义 `metrics.toml`；重新运行覆盖。
+- 用本 commit 的 `npc/perf-metrics.toml` 计算关键指标（基线用基线归档的定义），并检查公式引用的字段都在数据中，缺少时警告。
+- 屏蔽异常数据：在 `npc/perf-metrics.toml` 中加 `[[exclude]]`（`commit`、可选的 `data`、`reason`），提交到 master；删掉该项即取消。只有 master 最新的定义中的列表生效。被屏蔽的数据不作为基线，也不显示在趋势页面中（页面只列出原因）；归档文件本身保留。只改这个文件不运行仿真，由 `perf-dashboard.yml` 重新部署页面。
+- 推送被拒时变基重试（两个 workflow 可能同时归档）。双方只能写不同的文件（`commit.txt`、`metrics.toml` 内容相同，不冲突），否则变基冲突，见 4.7。
 
 ### 4.3 趋势页面（GitHub Pages）
 
-- `perf_dashboard.py` 直接读取 git 对象（默认 `origin/perf-data`），按 master 的第一父提交顺序排列各 commit，输出数据内嵌的 `index.html` 与 `data.json`。页面的派生指标按 [perf-schema.md](perf-schema.md) 2.7 计算，计数器列表从数据中读取，增删计数器不用改页面。
-- 在同一次 run 里接在 `report` 之后：`report.sh` 用 `github.token` 推送，这种推送不会触发其他 workflow。`dashboard` 带 `always()`，sim 或 ppa 一方失败时另一方的数据照常归档、页面照常更新。
-- 只改 `npc/scripts/perf_dashboard.*` 不触发 workflow。要重新部署（改了页面，屏蔽了数据，或手动补了 `perf-data`），手动触发 perf-cloud 并勾选 `dashboard_only`：跳过 soc / sim / ppa / report，使用单独的并发组，不必排在正在运行的仿真后面。
+- `perf_dashboard.py` 直接读取 git 对象（默认 `origin/perf-data`），按 master 的第一父提交顺序排列各 commit，输出数据内嵌的 `index.html` 与 `data.json`。画哪些指标、名称与类别取 `--order-ref`（CI 中为 master 最新 commit）的 `npc/perf-metrics.toml`；各 commit 的指标值按它自己归档的 `metrics.toml` 由页面计算，按 `id` 连线，定义中没有该 `id` 的 commit 不画点，公式改变处标“定义变化”。自定义计数器的列表从数据中读取。
+- `perf-dashboard.yml` 检出 master 最新 commit 生成页面，触发方式：
+  - perf-cloud 归档后调用（同一次 run 里：`report.sh` 用 `github.token` 推送，这种推送不会触发其他 workflow）。`dashboard` 带 `always()`，sim 或 ppa 一方失败时另一方的数据照常归档、页面照常更新。
+  - push 到 master 且改了 `npc/perf-metrics.toml`、`npc/scripts/perf_dashboard.*`、`npc/scripts/perf_metrics.py`。perf-cloud 的 `paths` 排除了这些文件，只改它们时不跑仿真。
+  - 手动触发（直接改了 `perf-data` 之后）。
 - 只在 master 上部署；`github-pages` environment 默认只允许默认分支。部署之间共用并发组 `pages`，每次都读取最新的 `perf-data`。
 - 首次使用前在 Settings → Pages 中把 Source 设为 “GitHub Actions”。
 - 本地预览：
 
 ```bash
 git fetch origin perf-data:refs/remotes/origin/perf-data
-python3 npc/scripts/perf_dashboard.py -o /tmp/perf-dashboard   # 然后用浏览器打开 /tmp/perf-dashboard/index.html
+python3 npc/scripts/perf_dashboard.py -o /tmp/perf-dashboard   # 然后用浏览器打开 /tmp/perf-dashboard/index.html; 用工作区未提交的定义时加 --metrics npc/perf-metrics.toml
 ```
 
 ### 4.4 与本机一致的工具版本
@@ -128,8 +177,8 @@ sha256sum ~/ysyx-ci/release/ieda-<版本>-nangate45.tar.zst
 | 增加 benchmark | 改 workflow 中 `PERF_CASES` 默认值，或手动触发时填 `cases` |
 | 各模块面积 | 手动触发，`syn_flatten` 选 `0`，结果为 `ppa-hier`，与展平数据分开对比 |
 | 升级 am-kernels / nvboard | 改 `*_REV`（完整哈希，两个 workflow 都要改）；程序变化会改变 cycles，在 commit message 中说明 |
-| 增删计数器 / 参数 | 在模块中 `Perf.acc` / `Perf.param`；`PERF_SCHEMA` 加 1，在 `perf-schema.md` 新增一节，按需更新仪表盘。`dbg_` 诊断计数器可直接增删，只更新 `perf-schema.md` 的诊断计数器表 |
-| 改 `stable` / `meta` / 窗口语义 | `schema` 加 1，同步修改 `performance_event.cpp`、`ppa.py`、`perf_report.py` 与 `perf-schema.md` |
-| 屏蔽异常数据 | 在 GitHub 网页上往 `perf-data` 的 `runs/<commit>/` 新建 `excluded` 或 `<名字>.excluded`，再以 `dashboard_only` 手动重新部署（4.2） |
-| 趋势页面增加图表或派生指标 | 改 `perf_dashboard.html` 中的 `M`（指标）与 `SECTIONS`（图表），然后以 `dashboard_only` 手动重新部署 |
+| 增删 / 改名计数器、参数 | 在模块中 `Perf.acc` / `Perf.param`，同一 commit 中同步修改 `npc/perf-metrics.toml` 中引用它的公式；含义改变时给相关指标换 `id`（3.2） |
+| 改 `stable` / `meta` / 窗口语义 | `schema` 加 1，同步修改 `performance_event.cpp`、`ppa.py`、`perf_report.py` 与 `perf-metrics.toml` |
+| 屏蔽异常数据 | 在 `npc/perf-metrics.toml` 中加 `[[exclude]]` 并 push 到 master，页面自动重新部署（4.2） |
+| 增加图表或派生指标 | 在 `npc/perf-metrics.toml` 中加 `[[metric]]`（不想画图时 `plot = false`）并 push，页面自动重新部署；新指标只对定义中有它的 commit 画点，历史 commit 要补点时修改 `perf-data` 中对应的 `runs/<commit>/metrics.toml` 后手动触发 perf-dashboard |
 | 本地对比两份数据 | `git show origin/perf-data:runs/<commit>/<名字>.json > x.json`，再 `python3 npc/scripts/perf_report.py <本次> --base <基线>` |

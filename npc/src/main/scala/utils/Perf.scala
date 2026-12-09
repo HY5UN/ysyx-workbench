@@ -20,8 +20,8 @@ import scala.collection.mutable.ListBuffer
   *  - 计数器只在性能计数窗口内累加; 窗口和保留计数器 cycles 由 collect 生成,
   *    instrs (提交指令数) 必须由某个模块声明
   *  - 一个计数的语义改变时改用新名字, 不复用旧名字
-  *  - 计数器 / 参数的名字集合随 schema 冻结, 增删或改语义都要升级 PERF_SCHEMA (performance_event.cpp);
-  *    语义绑定具体实现的诊断计数器以 dbg_ 开头, 不冻结, 可随实现增删
+  *  - 计数器 / 参数可以随实现增删, 改名时同一 commit 中同步修改 npc/perf-metrics.toml 中引用它的公式
+  *    (npc/doc/perf-ci.md 3.2); 语义绑定具体实现的诊断计数器约定以 dbg_ 开头
   *  - 参数与计数器的名字空间相互独立, 参数名同样不随 Scala 字段名变化
   *
   * ENABLE_DPIC=0 (综合 / iverilog) 时所有调用为空操作, 不产生任何硬件.

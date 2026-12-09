@@ -1,5 +1,5 @@
 # 在 GitHub 托管的 runner 上运行耗时长的 benchmark (默认 microbench train) 与 PPA,
-# 结果与 perf.yml 归档到同一个 perf-data 分支. 有新归档时由 dashboard job 重新生成 perf-data 的趋势页面,
+# 结果与 perf.yml 归档到同一个 perf-data 分支. 有新归档时调用 perf-dashboard.yml 重新生成趋势页面,
 # 部署到 GitHub Pages (仓库 Settings -> Pages 的 Source 需设为 GitHub Actions).
 name: perf-cloud
 
@@ -9,7 +9,10 @@ on:
     paths:
       - "npc/**"
       - "!npc/resource/**"
-      - "!npc/scripts/perf_dashboard.*" # 只改页面时不跑仿真, 用 dashboard_only 手动重新部署
+      # 只改指标定义或页面时不跑仿真, 由 perf-dashboard.yml 重新部署
+      - "!npc/perf-metrics.toml"
+      - "!npc/scripts/perf_dashboard.*"
+      - "!npc/scripts/perf_metrics.py"
       - "abstract-machine/**"
       - "patch/**"
       - "ysyxSoC"
@@ -26,17 +29,12 @@ on:
         type: choice
         options: ["1", "0"]
         default: "1"
-      dashboard_only:
-        description: "只按 perf-data 现有数据重新部署 dashboard, 不运行仿真与 PPA"
-        type: boolean
-        default: false
 
 permissions:
   contents: write # 推送 perf-data 分支
 
-# 只部署 dashboard 时不必排在正在运行的仿真后面
 concurrency:
-  group: ${{ inputs.dashboard_only && 'perf-cloud-dashboard' || 'perf-cloud' }}
+  group: perf-cloud
   cancel-in-progress: false
 
 env:
@@ -73,7 +71,6 @@ jobs:
   # 生成 ysyxSoCFull.v, 以 ysyxSoC 的 gitlink 为 key 缓存. 未命中时 (gitlink 变化, 或缓存 7 天未用被清理)
   # 需要克隆 rocket-chip 并用 mill 编译, 单独一个 job, 不占用仿真 job 的 6 小时
   soc:
-    if: ${{ !inputs.dashboard_only }} # 跳过时依赖它的 sim 也跳过
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     outputs:
@@ -223,7 +220,6 @@ jobs:
 
   # 综合与 STA, 不依赖 ysyxSoC, 与 sim 并行
   ppa:
-    if: ${{ !inputs.dashboard_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -292,7 +288,7 @@ jobs:
   # 汇总 sim 与 ppa 的结果, 生成 job summary 并归档; 任一方失败也照常报告另一方
   report:
     needs: [sim, ppa]
-    if: always() && !inputs.dashboard_only
+    if: always()
     runs-on: ubuntu-24.04
     outputs:
       archived: ${{ steps.report.outputs.archived }} # 推送了新的归档时为 1
@@ -322,55 +318,11 @@ jobs:
   # 由 perf-data 的全部归档生成趋势页面并部署到 GitHub Pages. 在同一次 run 里接在归档之后:
   # report.sh 用 github.token 推送, 这种推送不会触发其他 workflow.
   # 需要 always(): sim 或 ppa 失败时另一方的数据照常归档, 页面也应更新.
-  # 生成与部署分为两个 job: deploy-pages 在上传 artifact 的同一秒内查询时, 偶尔还查不到刚上传的 artifact
-  # (报 "No artifacts named github-pages"); 分开后部署 job 启动要十几秒, 足以避开.
   dashboard:
     needs: report
-    if: >-
-      always() && github.ref == 'refs/heads/master' &&
-      (inputs.dashboard_only || needs.report.outputs.archived == '1')
-    runs-on: ubuntu-24.04
+    if: always() && github.ref == 'refs/heads/master' && needs.report.outputs.archived == '1'
     permissions:
       contents: read
-    steps:
-      - name: Checkout
-        run: |
-          set -euo pipefail
-          auth=(-c "http.$GITHUB_SERVER_URL/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)")
-          git init -q
-          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
-          # 完整历史: 按 master 的 first-parent 顺序排列各 commit 的数据
-          git "${auth[@]}" fetch -q --no-tags origin "$GITHUB_SHA" \
-            "+refs/heads/master:refs/remotes/origin/master" \
-            "+refs/heads/$ARCHIVE_BRANCH:refs/remotes/origin/$ARCHIVE_BRANCH"
-          git checkout -q --force -B ci "$GITHUB_SHA"
-
-      - name: Build dashboard
-        run: |
-          python3 npc/scripts/perf_dashboard.py -o "$RUNNER_TEMP/dashboard" \
-            --data-ref "origin/$ARCHIVE_BRANCH" --order-ref origin/master
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: ${{ runner.temp }}/dashboard
-
-  deploy:
-    needs: dashboard
-    # 不能用默认的 success(): 它也检查间接依赖, dashboard_only 时 soc / sim / ppa / report 均为 skipped
-    if: always() && needs.dashboard.result == 'success'
-    runs-on: ubuntu-24.04
-    permissions:
       pages: write
       id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    # 与其他部署依次进行; 生成时都读取最新的 perf-data, 最后一次部署包含全部数据
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    steps:
-      - name: Deploy
-        id: deploy
-        uses: actions/deploy-pages@v5
+    uses: ./.github/workflows/perf-dashboard.yml

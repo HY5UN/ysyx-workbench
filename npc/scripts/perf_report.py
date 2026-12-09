@@ -4,14 +4,19 @@
     perf_report.py <cur.json>                      # 只列出本次结果
     perf_report.py <cur.json> --base <base.json>   # 与基线对比 (两者 kind 必须相同)
     perf_report.py <sim.json> --ppa <ppa.json>     # 额外检查 PPA 的约束频率与假定的 CPU 频率一致
+    perf_report.py <cur.json> --metrics <def> [--base <base.json> --base-metrics <def>]
+                                                   # 按指标定义 (npc/perf-metrics.toml) 计算并对比关键指标;
+                                                   # 本次与基线各用自己 commit 的定义
 
 kind 为 "sim" (make perf-sim) 或 "ppa" (make perf-ppa), 每次报告一个文件.
 CI 用它生成 job summary (.github/workflows/perf.yml), 本地也可以用来比较两次结果.
-只读取 stable 等冻结字段和 counters / params 的键值, 不解析其他内容.
+关键指标只列出公式只用到本 kind 数据、且 plot 或 summary 的指标; 跨 sim 与 ppa 的指标见趋势页面.
 """
 import argparse
 import json
 import sys
+
+import perf_metrics
 
 # kind -> [(字段, 显示名, 方向)]: 方向 -1 越小越好, +1 越大越好, 0 无好坏
 METRICS = {
@@ -115,7 +120,29 @@ def warnings_of(cur, base, ppa):
     return warnings
 
 
-def report(cur, base, ppa, title):
+def metric_rows(cur, base, defs, base_defs):
+    """关键指标表的行; base_defs 为 None 时基线的指标为空"""
+    kind = cur["kind"]
+    base_ast = {m["id"]: m["ast"] for m in base_defs["metrics"]} if base_defs else {}
+    rows = []
+    for m in defs["metrics"]:
+        if m["src"] != [kind] or not (m["plot"] or m["summary"]):
+            continue
+        label = m["name"] + (f" ({m['unit']})" if m.get("unit") else "")
+        c = perf_metrics.evaluate(m["ast"], {kind: cur})
+        if base is None:
+            rows.append(f"| {label} | {fmt(c)} |")
+            continue
+        bast = base_ast.get(m["id"])
+        b = perf_metrics.evaluate(bast, {kind: base}) if bast else None
+        text, _ = change(c, b, m["dir"])
+        if bast and bast != m["ast"]:
+            text += " (公式改变)"
+        rows.append(f"| {label} | {fmt(b)} | {fmt(c)} | {text} |")
+    return rows
+
+
+def report(cur, base, ppa, title, defs=None, base_defs=None):
     kind = cur["kind"]
     lines = [f"### {title}", ""]
     commit = cur.get("meta", {}).get("commit")
@@ -141,6 +168,12 @@ def report(cur, base, ppa, title):
         text, _ = change(c, b, direction)
         lines.append(f"| {label} | {fmt(b)} | {fmt(c)} | {text} |")
     lines.append("")
+
+    if defs is not None:
+        rows = metric_rows(cur, base, defs, base_defs)
+        if rows:
+            header = ["| 关键指标 | 基线 | 本次 | 变化 |", "|---|---:|---:|---:|"] if base is not None else ["| 关键指标 | 本次 |", "|---|---:|"]
+            lines += [f"<details><summary>关键指标（{len(rows)} 项，按 perf-metrics.toml）</summary>", ""] + header + rows + ["", "</details>", ""]
 
     what = "计数器与参数" if kind == "sim" else "其余 PPA 数据"
     cur_items = flat_items(cur)
@@ -174,7 +207,14 @@ def main():
     ap.add_argument("--base", help="基线 JSON, kind 与本次相同")
     ap.add_argument("--ppa", help="同一 commit 的 PPA JSON, 仅用于检查 sim 数据的频率假设")
     ap.add_argument("--title", help="标题, 默认 sim 为 <bench>-<args>, ppa 为 PPA")
+    ap.add_argument("--metrics", help="本次 commit 的指标定义, 给出时额外列出关键指标")
+    ap.add_argument("--base-metrics", help="基线 commit 的指标定义")
     args = ap.parse_args()
+    try:
+        defs = perf_metrics.load_def(args.metrics) if args.metrics else None
+        base_defs = perf_metrics.load_def(args.base_metrics) if args.base_metrics and args.base else None
+    except (perf_metrics.DefError, OSError) as e:
+        sys.exit(f"perf_report.py: {e}")
 
     cur = load(args.cur)
     base = load(args.base) if args.base else None
@@ -183,7 +223,7 @@ def main():
     ppa = load(args.ppa) if args.ppa and cur["kind"] == "sim" else None
     if ppa is not None and ppa["kind"] != "ppa":
         sys.exit(f"perf_report.py: {args.ppa}: kind 应为 ppa")
-    print(report(cur, base, ppa, args.title or default_title(cur)))
+    print(report(cur, base, ppa, args.title or default_title(cur), defs, base_defs))
 
 
 if __name__ == "__main__":

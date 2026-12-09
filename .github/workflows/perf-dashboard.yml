@@ -1,0 +1,77 @@
+# 由 perf-data 的全部归档生成性能趋势页面, 部署到 GitHub Pages (Settings -> Pages 的 Source 需设为 GitHub Actions).
+# 页面脚本与最新的指标定义 (npc/perf-metrics.toml) 都取 master 的最新 commit.
+# - perf-cloud.yml 归档后调用 (workflow_call): 它用 github.token 推送 perf-data, 这种推送不会触发其他 workflow.
+# - 只修改指标定义 (含 [[exclude]] 屏蔽) 或页面时由 push 触发; perf-cloud.yml 的 paths 排除了这些文件, 不运行仿真.
+# - 手动触发: 直接改了 perf-data 之后重新部署.
+name: perf-dashboard
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "npc/perf-metrics.toml"
+      - "npc/scripts/perf_dashboard.*"
+      - "npc/scripts/perf_metrics.py"
+      - ".github/workflows/perf-dashboard.yml"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  ARCHIVE_BRANCH: perf-data
+  GITHUB_TOKEN: ${{ github.token }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # 生成与部署分为两个 job: deploy-pages 在上传 artifact 的同一秒内查询时, 偶尔还查不到刚上传的 artifact
+  # (报 "No artifacts named github-pages"); 分开后部署 job 启动要十几秒, 足以避开.
+  build:
+    if: github.ref == 'refs/heads/master' # github-pages environment 默认只允许默认分支
+    runs-on: ubuntu-24.04
+    steps:
+      # 不用 actions/checkout, 原因见 perf-cloud.yml
+      - name: Checkout
+        run: |
+          set -euo pipefail
+          auth=(-c "http.$GITHUB_SERVER_URL/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)")
+          git init -q
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          # 完整历史: 按 master 的 first-parent 顺序排列各 commit 的数据
+          git "${auth[@]}" fetch -q --no-tags origin \
+            "+refs/heads/master:refs/remotes/origin/master" \
+            "+refs/heads/$ARCHIVE_BRANCH:refs/remotes/origin/$ARCHIVE_BRANCH"
+          git checkout -q --force -B ci origin/master
+          git log -1 --format='%h %s'
+
+      - name: Build dashboard
+        run: |
+          python3 npc/scripts/perf_dashboard.py -o "$RUNNER_TEMP/dashboard" \
+            --data-ref "origin/$ARCHIVE_BRANCH" --order-ref origin/master
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/dashboard
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    # 与其他部署依次进行; 生成时都读取最新的 perf-data 与 master, 最后一次部署包含全部数据
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Deploy
+        id: deploy
+        uses: actions/deploy-pages@v5
