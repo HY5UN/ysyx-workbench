@@ -67,8 +67,7 @@ expr = "sim.stable.instrs"
 plot = true
 
 # ---------- 周期分解 ----------
-# 发射槽分类 (ID -> EX 边界): 每拍恰好归入一类, 各项之和 = 100%
-# 某一类的占比 = 完全消除该类阻塞的收益上限
+# 单发射，按前端为空、后端反压、RAW、成功发射的优先级分类，每拍恰好归入一类。
 [[metric]]
 id = "td_issue"
 name = "发射占比"
@@ -76,7 +75,7 @@ category = "周期分解"
 expr = "100 * sim.counters.td_issue / sim.stable.cycles"
 unit = "%"
 dir = 1
-note = "≈ 发射含错误路径; 同图其余曲线为各类阻塞, 各项之和 = 100%"
+note = "发射含错误路径。后端反压优先于 RAW，八项之和为 100%。"
 
 [[metric]]
 id = "td_fe_empty"
@@ -88,19 +87,37 @@ dir = -1
 chart = "td_issue"
 
 [[metric]]
-id = "td_be_lsu"
-name = "LSU 反压"
+id = "td_be_lsu_wait"
+name = "队头等待 LSU"
 category = "周期分解"
-expr = "100 * sim.counters.td_be_lsu / sim.stable.cycles"
+expr = "100 * sim.counters.td_be_lsu_wait / sim.stable.cycles"
 unit = "%"
 dir = -1
 chart = "td_issue"
 
 [[metric]]
-id = "td_be_mdu"
-name = "MDU 反压"
+id = "td_be_mdu_wait"
+name = "队头等待 MDU"
 category = "周期分解"
-expr = "100 * sim.counters.td_be_mdu / sim.stable.cycles"
+expr = "100 * sim.counters.td_be_mdu_wait / sim.stable.cycles"
+unit = "%"
+dir = -1
+chart = "td_issue"
+
+[[metric]]
+id = "td_be_fu_busy"
+name = "队头提交时目标通路忙"
+category = "周期分解"
+expr = "100 * sim.counters.td_be_fu_busy / sim.stable.cycles"
+unit = "%"
+dir = -1
+chart = "td_issue"
+
+[[metric]]
+id = "td_raw_mdu"
+name = "MDU 数据依赖"
+category = "周期分解"
+expr = "100 * sim.counters.td_raw_mdu / sim.stable.cycles"
 unit = "%"
 dir = -1
 chart = "td_issue"
@@ -123,7 +140,30 @@ unit = "%"
 dir = -1
 chart = "td_issue"
 
+# ---------- 通路重叠 ----------
+[[metric]]
+id = "issue_under_lsu_rate"
+name = "等待 LSU 时向 EXU 发射"
+category = "通路重叠"
+expr = "100 * sim.counters.issue_under_lsu / sim.counters.td_issue"
+unit = "%"
+note = "队头结果尚未就绪时，向另一通路发射的指令占全部发射指令的比例。"
 
+[[metric]]
+id = "issue_under_mdu_rate"
+name = "等待 MDU 时向 LSU 发射"
+category = "通路重叠"
+expr = "100 * sim.counters.issue_under_mdu / sim.counters.td_issue"
+unit = "%"
+chart = "issue_under_lsu_rate"
+
+[[metric]]
+id = "mdu_lsu_overlap_rate"
+name = "访存与乘除法重叠率"
+category = "通路重叠"
+expr = "100 * sim.counters.mdu_lsu_overlap_cycles / (sim.counters.lsu_read_cycles + sim.counters.lsu_write_cycles)"
+unit = "%"
+note = "LSU 的 AXI 读写事务周期中，MDU 同时在计算的比例。重叠周期不能直接换算成节省的周期。"
 
 # ---------- 微架构 ----------
 [[metric]]
@@ -169,12 +209,12 @@ unit = "%"
 dir = -1
 
 [[metric]]
-id = "lsu_stall"
-name = "LSU 阻塞占比"
+id = "lsu_hold"
+name = "LSU 持有未提交指令的周期占比"
 category = "微架构"
-expr = "100 * sim.counters.lsu_stall / sim.stable.cycles"
+expr = "100 * sim.counters.lsu_hold_cycles / sim.stable.cycles"
 unit = "%"
-dir = -1
+note = "含访存完成后等待按序提交的周期，排除提交和冲刷当拍。"
 
 [[metric]]
 id = "refill"

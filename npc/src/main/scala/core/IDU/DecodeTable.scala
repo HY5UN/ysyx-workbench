@@ -2,13 +2,12 @@ package top
 
 import chisel3._
 import chisel3.util._
-import top.RdSel.MDU
 
 object BaseCtrl {
   val R      = Ctrl(op1Sel = Op1Sel.RS1, op2Sel = Op2Sel.RS2, rdSel = RdSel.ALU, regWen = true.B, pcit = PfmCntInstType.R)
   val I      = Ctrl(immSel = ImmSel.I, op1Sel = Op1Sel.RS1, op2Sel = Op2Sel.IMM, rdSel = RdSel.ALU, regWen = true.B, pcit = PfmCntInstType.I)
-  val Load   = Ctrl(immSel = ImmSel.I, op1Sel = Op1Sel.RS1, op2Sel = Op2Sel.IMM, rdSel = RdSel.MEM, regWen = true.B, memR = true.B, aluOp = AluOp.ADD, pcit = PfmCntInstType.L)
-  val Store  = Ctrl(immSel = ImmSel.S, op1Sel = Op1Sel.RS1, op2Sel = Op2Sel.IMM, memWen = true.B, aluOp = AluOp.ADD, pcit = PfmCntInstType.S)
+  val Load   = Ctrl(immSel = ImmSel.I, op1Sel = Op1Sel.RS1, rdSel = RdSel.MEM, fu = Fu.LSU, regWen = true.B, memR = true.B, pcit = PfmCntInstType.L)
+  val Store  = Ctrl(immSel = ImmSel.S, op1Sel = Op1Sel.RS1, fu = Fu.LSU, memWen = true.B, pcit = PfmCntInstType.S)
   val Branch = Ctrl(immSel = ImmSel.B, pcSel = PcSel.BRANCH, pcit = PfmCntInstType.B)
 }
 
@@ -76,7 +75,6 @@ object RV32IDecode {
 object ZicsrDecode {
   import RV32IInstr.{CSRRS, CSRRW}
 
-
   val table: Seq[(BitPat, Ctrl)] = Seq(
     CSRRW -> Ctrl(immSel = ImmSel.I, csrWen = true.B, rdSel = RdSel.CSR, regWen = true.B, csrSel = CsrSel.RS1, pcit = PfmCntInstType.CSR),
     CSRRS -> Ctrl(
@@ -115,15 +113,14 @@ object RV32MDecode {
 
   val base = BaseCtrl.R.copy(rdSel = RdSel.MDU)
 
-  val table: Seq[(BitPat,Ctrl)]=Seq(
-    MUL -> base.copy(mduOp = MduOp.MUL),
-    MULH -> base.copy(mduOp = MduOp.MULH),
+  val table: Seq[(BitPat, Ctrl)] = Seq(
+    MUL    -> base.copy(mduOp = MduOp.MUL),
+    MULH   -> base.copy(mduOp = MduOp.MULH),
     MULHSU -> base.copy(mduOp = MduOp.MULHSU),
-    MULHU -> base.copy(mduOp = MduOp.MULHU),
-    DIV -> base.copy(mduOp = MduOp.DIV),
-    DIVU -> base.copy(mduOp = MduOp.DIVU),
-    REM -> base.copy(mduOp = MduOp.REM),
-    REMU -> base.copy(mduOp = MduOp.REMU)
-    
+    MULHU  -> base.copy(mduOp = MduOp.MULHU),
+    DIV    -> base.copy(mduOp = MduOp.DIV),
+    DIVU   -> base.copy(mduOp = MduOp.DIVU),
+    REM    -> base.copy(mduOp = MduOp.REM),
+    REMU   -> base.copy(mduOp = MduOp.REMU)
   )
 }

@@ -18,31 +18,39 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
   val ifu = Module(new IFU(p.btb))
   val ica = Module(new ICache(p.icache))
   val idu = Module(new IDU())
+  val iss = Module(new Issue())
+  val cq  = Module(new CommitQ())
   val exu = Module(new EXU(p.mdu))
   val lsu = Module(new LSU())
   val wbu = Module(new WBU())
 
-  val exuFlush, wbuFlush = WireInit(false.B)
-  val numStages          = 5
-  val stallReqs          = WireDefault(VecInit(Seq.fill(numStages)(false.B)))
-  val stallEns           = WireDefault(VecInit(Seq.fill(numStages)(false.B)))
-  for (i <- 0 until numStages) {
-    stallEns(i) := stallReqs.asUInt(numStages - 1, i).orR
-  }
+  val flush = wbu.io.redirectEn || exu.io.redirectEn
+  ica.io.flush := flush
+  exu.io.flush := flush
+  lsu.io.flush := flush
+  cq.io.flush  := flush
 
-  StageConnect(ifu.io.out, ica.io.in, exuFlush, stallReqs(numStages - 5), stallEns(numStages - 5))
-  StageConnect(ica.io.out, idu.io.in, exuFlush, stallReqs(numStages - 4), stallEns(numStages - 4))
-  StageConnect(idu.io.out, exu.io.in, wbuFlush, stallReqs(numStages - 3), stallEns(numStages - 3))
-  StageConnect(exu.io.out, lsu.io.in, wbuFlush, stallReqs(numStages - 2), stallEns(numStages - 2))
-  StageConnect(lsu.io.out, wbu.io.in, false.B, stallReqs(numStages - 1), stallEns(numStages - 1))
+  ifu.io.out <> ica.io.in
+  StageConnect(ica.io.out, idu.io.in, flush)
+  idu.io.out <> iss.io.in
+
+  iss.io.exu <> exu.io.in
+  iss.io.lsu <> lsu.io.in
+  exu.io.out <> wbu.io.exu
+  lsu.io.out <> wbu.io.lsu
+
+  iss.io.cq <> cq.io.in
+  cq.io.out <> wbu.io.cq
+
+  val headExu = cq.io.out.valid && cq.io.out.bits.fu === Fu.EXU
+  val headLsu = cq.io.out.valid && cq.io.out.bits.fu === Fu.LSU
+  lsu.io.allowAccess := headLsu || (headExu && exu.io.mduActive)
 
   val gpr = Module(new RegFile())
 
   // gpr
   gpr.io.raddr1 := idu.io.rs1 // idu阶段读取
   gpr.io.raddr2 := idu.io.rs2
-  idu.io.rdata1 := gpr.io.rdata1
-  idu.io.rdata2 := gpr.io.rdata2
   gpr.io.wen    := wbu.io.wen // wbu阶段写回
   gpr.io.waddr  := wbu.io.rd
   gpr.io.wdata  := wbu.io.wdata
@@ -52,68 +60,44 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
   // CSR
   csr.io.raddr         := idu.io.out.bits.imm // idu阶段读取
   idu.io.csrRdata      := csr.io.rdata
-  csr.io.waddr         := wbu.io.in.bits.imm
+  csr.io.waddr         := wbu.io.csrWaddr
   csr.io.mret          := wbu.io.mret
   csr.io.wdata         := wbu.io.csrWdata
   csr.io.wen           := wbu.io.csrWen
   wbu.io.wbuRedirectPc := csr.io.wbuRedirectPc
   csr.io.excValid      := wbu.io.excValid
   csr.io.excType       := wbu.io.excType
-  csr.io.excPc         := wbu.io.in.bits.pc
+  csr.io.excPc         := wbu.io.excPc
 
-  ifu.io.branch<> exu.io.branch
+  def forward(rs: UInt, read: Bool, rdata: UInt): (UInt, Bool, Bool) = {
+    val fromExu = read && exu.io.pendingRd.valid && exu.io.pendingRd.bits === rs
+    val fromLsu = read && lsu.io.pendingRd.valid && lsu.io.pendingRd.bits === rs
+    val useExu  = fromExu && (!fromLsu || headLsu)
+    val useLsu  = fromLsu && (!fromExu || headExu)
 
-
-  // RAW冒险处理
-  val rs1Stall  = WireDefault(false.B)
-  val rawExuRs1 = exu.io.out.valid && (exu.io.out.bits.rd === idu.io.rs1) && exu.io.out.bits.ctrl.regWen
-  val rawLsuRs1 = lsu.io.out.valid && (lsu.io.out.bits.rd === idu.io.rs1) && lsu.io.out.bits.ctrl.regWen
-  val rawWbuRs1 = wbu.io.wen && (wbu.io.rd === idu.io.rs1)
-  when(idu.io.raw.rs1R) {
-    when(rawExuRs1) {
-      idu.io.rdata1 := exu.io.out.bits.gprWdata
-      rs1Stall      := exu.io.out.bits.ctrl.rdSel === RdSel.MEM
-    }
-      .elsewhen(rawLsuRs1) { idu.io.rdata1 := lsu.io.out.bits.gprWdata }
-      .elsewhen(rawWbuRs1) { idu.io.rdata1 := wbu.io.wdata }
+    val data = Mux(useExu, exu.io.out.bits.gprWdata, Mux(useLsu, lsu.io.out.bits.gprWdata, rdata))
+    (data, useExu && !exu.io.out.valid, useLsu && !lsu.io.out.valid)
   }
 
-  val rs2Stall  = WireDefault(false.B)
-  val rawExuRs2 = exu.io.out.valid && (exu.io.out.bits.rd === idu.io.rs2) && exu.io.out.bits.ctrl.regWen
-  val rawLsuRs2 = lsu.io.out.valid && (lsu.io.out.bits.rd === idu.io.rs2) && lsu.io.out.bits.ctrl.regWen
-  val rawWbuRs2 = wbu.io.wen && (wbu.io.rd === idu.io.rs2)
-  when(idu.io.raw.rs2R) {
-    when(rawExuRs2) {
-      idu.io.rdata2 := exu.io.out.bits.gprWdata
-      rs2Stall      := exu.io.out.bits.ctrl.rdSel === RdSel.MEM
-    }.elsewhen(rawLsuRs2) { idu.io.rdata2 := lsu.io.out.bits.gprWdata }
-      .elsewhen(rawWbuRs2) { idu.io.rdata2 := wbu.io.wdata }
-  }
+  val (rs1Data, rs1WaitExu, rs1WaitLsu) = forward(idu.io.rs1, idu.io.raw.rs1R, gpr.io.rdata1)
+  val (rs2Data, rs2WaitExu, rs2WaitLsu) = forward(idu.io.rs2, idu.io.raw.rs2R, gpr.io.rdata2)
+  val mduStall  = rs1WaitExu || rs2WaitExu
+  val loadStall = rs1WaitLsu || rs2WaitLsu
+  val csrStall  = idu.io.raw.csrR && exu.io.out.valid && exu.io.out.bits.ctrl.csrWen
+  idu.io.rdata1    := rs1Data
+  idu.io.rdata2    := rs2Data
+  idu.io.raw.stall := mduStall || loadStall || csrStall
 
-  val csrStall  = WireInit(false.B)
-  val rawExuCsr = exu.io.out.valid && (exu.io.out.bits.ctrl.csrWen || exu.io.out.bits.ctrl.excValid)
-  val rawLsuCsr = lsu.io.out.valid && (lsu.io.out.bits.ctrl.csrWen || lsu.io.out.bits.ctrl.excValid)
-  val rawWbuCsr = wbu.io.csrWen || wbu.io.excValid
-  when(idu.io.raw.csrR) {
-    when(rawExuCsr || rawLsuCsr || rawWbuCsr) {
-      csrStall := true.B
-    }
-  }
-  idu.io.raw.stall := rs1Stall || rs2Stall || csrStall
-
-  // 流水线冲刷处理
-  exuFlush          := wbu.io.redirectEn || exu.io.redirectEn
-  wbuFlush          := wbu.io.redirectEn
-  ifu.io.redirectEn := exuFlush
+  // 前端重定向
+  ifu.io.branch <> exu.io.branch
+  ifu.io.redirectEn := flush
   ifu.io.redirectPc := Mux(wbu.io.redirectEn, wbu.io.redirectPc, exu.io.redirectPc)
-
 
   // AXI4总线连接
   val arb   = Module(new AXI4Arbiter())
   val clint = Module(new CLINT())
 
   ica.io.axi <> arb.io.sIFU
-  // lsu.io.axi <> arb.io.sLSU
   lsu.io.axi <> clint.io.lsu
   clint.io.out <> arb.io.sLSU
   AXI4Bridge.connect(arb.io.m, io.master)
@@ -121,29 +105,36 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
   // fencei
   ica.io.fenceiValid := exu.io.fenceiValid
 
-  
-
-  // 发射槽分类计数器
-  val tdValid   = idu.io.in.valid
-  val tdBeStall = stallEns(numStages - 3)
-  val tdLsuBusy = !lsu.io.in.ready
-  val tdLoadUse = rs1Stall || rs2Stall
-  Perf.seq(
-    "td",
-    true.B,
-    Seq(
-      "issue"    -> (tdValid && !tdBeStall && !idu.io.raw.stall),
-      "be_lsu"   -> (tdValid && tdBeStall && tdLsuBusy),
-      "be_mdu"   -> (tdValid && tdBeStall && !tdLsuBusy),
-      "raw_load" -> (tdValid && !tdBeStall && tdLoadUse),
-      "raw_csr"  -> (tdValid && !tdBeStall && !tdLoadUse && csrStall),
-      "fe_empty" -> !tdValid
-    )
-  )
-
-
   // 仿真专用: difftest 与性能计数器, 各模块内部登记, 这里统一收集 (ENABLE_DPIC=0 时不生成)
   if (Sim.enabled) {
+    val mduBusy     = exu.io.mduActive && !exu.io.out.valid
+    val headWaitLsu = headLsu && !lsu.io.out.valid
+    val headWaitMdu = headExu && mduBusy
+
+    // 队头等待时向另一通路发射。实际执行重叠按 AXI 事务和 MDU 计算的交集统计，允许任一通路在队头。
+    Perf.acc("issue_under_lsu", headWaitLsu && iss.io.exu.fire)
+    Perf.acc("issue_under_mdu", headWaitMdu && iss.io.lsu.fire)
+    Perf.acc("mdu_lsu_overlap_cycles", mduBusy && Sim.tap(lsu.axiBusy))
+
+    // 每拍一个发射槽，后端反压优先于 RAW。队头能提交时，反压来自仍占用目标通路的年轻指令。
+    val tdValid   = idu.io.in.valid
+    val tdBeStall = tdValid && !idu.io.out.ready
+    val tdReady   = tdValid && idu.io.out.ready
+    Perf.seq(
+      "td",
+      true.B,
+      Seq(
+        "issue"       -> idu.io.out.fire,
+        "be_lsu_wait" -> (tdBeStall && headWaitLsu),
+        "be_mdu_wait" -> (tdBeStall && headWaitMdu),
+        "be_fu_busy"  -> (tdBeStall && cq.io.out.fire),
+        "raw_mdu"     -> (tdReady && mduStall),
+        "raw_load"    -> (tdReady && !mduStall && loadStall),
+        "raw_csr"     -> (tdReady && !mduStall && !loadStall && csrStall),
+        "fe_empty"    -> !tdValid
+      )
+    )
+
     val ebreak = wbu.io.excValid && wbu.io.excType === ExceptionType.Breakpoint
 
     // difftest: 无窗口, 从第一条提交开始; ebreak 时结束仿真
@@ -159,30 +150,17 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
 }
 
 object StageConnect {
-  def apply[T <: Data](
-    left:     DecoupledIO[T],
-    right:    DecoupledIO[T],
-    flush:    Bool = false.B,
-    stallReq: Bool,
-    stallEn:  Bool = false.B
-  ) = {
-    val arch = "pipeline"
-    if (arch == "single") { right := left }
-    else if (arch == "multi") { right <> left }
-    else if (arch == "pipeline") {
-      stallReq   := !right.ready
-      left.ready := !stallEn
-      right.bits := RegEnable(left.bits, !stallEn)
-      val validReg = RegInit(false.B)
-      right.valid := validReg
+  def apply[T <: Data](left: DecoupledIO[T], right: DecoupledIO[T], flush: Bool = false.B): Unit = {
+    val valid = RegInit(false.B)
 
-      when(flush) {
-        validReg    := false.B
-        right.valid := false.B
-      }.elsewhen(!stallEn) {
-        validReg := left.valid
-      }
+    left.ready  := !flush && (!valid || right.ready)
+    right.valid := valid && !flush
+    right.bits  := RegEnable(left.bits, left.fire)
+
+    when(flush) {
+      valid := false.B
+    }.elsewhen(left.ready) {
+      valid := left.valid
     }
-    // else if (arch == "ooo") { right <> Queue(left, 16) }
   }
 }

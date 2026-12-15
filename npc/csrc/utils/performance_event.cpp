@@ -135,10 +135,31 @@ void print_performance_counters()
     line("raw stall", pct(get("idu_raw_stall"), cycles));
   if (has("dbg_idu_raw_stall_bubble"))
     line("raw stall on bubble", pct(get("dbg_idu_raw_stall_bubble"), cycles));
-  if (has("lsu_stall"))
-    line("lsu stall", pct(get("lsu_stall"), cycles));
+  if (has("lsu_hold_cycles"))
+    line("lsu held until commit", pct(get("lsu_hold_cycles"), cycles));
   if (has("dbg_arb_ifu_wait") && has("dbg_arb_lsu_wait"))
     line("arb wait ifu / lsu", pct(get("dbg_arb_ifu_wait"), cycles) + " / " + pct(get("dbg_arb_lsu_wait"), cycles));
+
+  if (has("td_issue"))
+  {
+    section("Issue Slots (of cycles)");
+    for (const auto &kv : counters)
+      if (kv.first.compare(0, 3, "td_") == 0)
+        line(kv.first.substr(3), pct(kv.second, cycles));
+  }
+
+  if (has("issue_under_lsu") && has("issue_under_mdu"))
+  {
+    section("EXU / LSU Overlap");
+    line("EXU issues under LSU", std::to_string(get("issue_under_lsu")));
+    line("LSU issues under MDU", std::to_string(get("issue_under_mdu")));
+    if (has("mdu_lsu_overlap_cycles") && has("lsu_read_cycles") && has("lsu_write_cycles"))
+    {
+      uint64_t overlap = get("mdu_lsu_overlap_cycles");
+      line("MDU overlap (of LSU AXI)", std::to_string(overlap) + " cyc  " +
+                                            pct(overlap, get("lsu_read_cycles") + get("lsu_write_cycles")));
+    }
+  }
 
   section("LSU");
   if (has("lsu_reads") && has("lsu_read_cycles"))

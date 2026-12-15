@@ -10,6 +10,7 @@ object BranchOp extends ChiselEnum { val EQ, NEQ, LT, GE, LTU, GEU = Value      
 object Op1Sel   extends ChiselEnum { val RS1, PC = Value                                                }
 object Op2Sel   extends ChiselEnum { val RS2, IMM, CSR = Value                                          }
 object RdSel    extends ChiselEnum { val ALU, MDU, MEM, PC4, IMM, CSR = Value                           }
+object Fu       extends ChiselEnum { val EXU, LSU = Value                                               }
 object MemLen { val BYTE = "b00".U; val HALF = "b01".U; val WORD = "b10".U }
 object PcSel          extends ChiselEnum { val NEXT, IMM, RS1, BRANCH = Value                 }
 object CsrSel         extends ChiselEnum { val RS1, ALU = Value                               }
@@ -34,6 +35,7 @@ class CtrlBundle extends Bundle {
   val op1Sel   = Op1Sel()
   val op2Sel   = Op2Sel()
   val rdSel    = RdSel()
+  val fu       = Fu()
   val regWen   = Bool()
   val memR     = Bool()
   val memWen   = Bool()
@@ -57,6 +59,7 @@ case class Ctrl(
   op1Sel:  Op1Sel.Type = Op1Sel.PC,
   op2Sel:  Op2Sel.Type = Op2Sel.IMM,
   rdSel:   RdSel.Type = RdSel.ALU,
+  fu:      Fu.Type = Fu.EXU,
   regWen:  Bool = false.B,
   memR:    Bool = false.B,
   memWen:  Bool = false.B,

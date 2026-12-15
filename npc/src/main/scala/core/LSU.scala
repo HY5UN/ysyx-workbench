@@ -2,28 +2,28 @@ package top
 
 import chisel3._
 import chisel3.util._
-class LSU2WBU extends EXU2LSU
-class LSU     extends Module  {
+
+class LsuToWbu extends WbuResult
+
+class LSU extends Module {
   val io = IO(new Bundle {
-    val in  = Flipped(Decoupled(new EXU2LSU))
-    val out = Decoupled(new LSU2WBU)
-    val axi = new AXI4IO
+    val in    = Flipped(Decoupled(new IssToLsu))
+    val out   = Decoupled(new LsuToWbu)
+    val axi   = new AXI4IO
+    val flush = Input(Bool())
+
+    val allowAccess = Input(Bool())
+    val pendingRd   = Output(Valid(UInt(5.W)))
   })
 
   DriveZeroSinks(io.axi)
-  BundleConnect(io.in.bits, io.out.bits)
-
-  io.out.valid := false.B
-  io.in.ready  := false.B
-  io.out.bits.debug.foreach { d =>
-    d.memRValid := false.B
-    d.memWValid := false.B
-  }
-
-  // 组合逻辑解码
-  val in      = io.in.bits
+  val valid   = RegInit(false.B)
+  val in      = RegEnable(io.in.bits, io.in.fire)
   val ctrl    = in.ctrl
   val memAddr = in.memAddr
+  BundleConnect(in, io.out.bits)
+  io.pendingRd.valid := valid && ctrl.regWen && !ctrl.excValid
+  io.pendingRd.bits  := in.rd
 
   // 写
   val wdata = MuxLookup(ctrl.memLen, in.rdata2)(
@@ -60,9 +60,17 @@ class LSU     extends Module  {
 
   // 状态机控制AXI4读写事务
   object State extends ChiselEnum {
-    val sIdle, sArWait, sAwWait, sRWait, sBWait = Value
+    val sIdle, sArWait, sAwWait, sRWait, sBWait, sDone = Value
   }
   val state = RegInit(State.sIdle)
+
+  io.in.ready  := !io.flush && ((!valid && state === State.sIdle) || io.out.fire)
+  io.out.valid := false.B
+  when(io.flush) {
+    valid := false.B
+  }.elsewhen(io.in.ready) {
+    valid := io.in.valid
+  }
 
   val awDone = RegInit(false.B)
   val wDone  = RegInit(false.B)
@@ -89,22 +97,25 @@ class LSU     extends Module  {
   io.axi.w.last   := true.B
   io.axi.b.ready  := state === State.sBWait
 
+  val rFire = io.axi.r.valid && io.axi.r.ready
+  val bFire = io.axi.b.valid && io.axi.b.ready
+
+  val savedResp = Reg(UInt(2.W))
+  val savedData = Reg(UInt(32.W))
+  val resp      = WireDefault(0.U(2.W))
+  val readData  = WireDefault(0.U(32.W))
+
   switch(state) {
     is(State.sIdle) {
-      io.out.valid := io.in.valid
-      io.in.ready  := true.B
-
-      when(io.in.valid && !io.in.bits.ctrl.excValid) {
-        when(io.in.bits.ctrl.memR) {
-          io.out.valid := false.B
-          io.in.ready  := false.B
-          state        := State.sArWait
-        }.elsewhen(io.in.bits.ctrl.memWen) {
-          io.out.valid := false.B
-          io.in.ready  := false.B
-          state        := State.sAwWait
-          wDone        := false.B
-          awDone       := false.B
+      when(valid && ctrl.excValid) {
+        io.out.valid := true.B
+      }.elsewhen(valid && io.allowAccess && !io.flush) {
+        when(ctrl.memR) {
+          state := State.sArWait
+        }.elsewhen(ctrl.memWen) {
+          state  := State.sAwWait
+          wDone  := false.B
+          awDone := false.B
         }
       }
     }
@@ -119,54 +130,68 @@ class LSU     extends Module  {
       }
     }
     is(State.sRWait) {
-      when(io.axi.r.valid && io.axi.r.ready) {
-        state        := State.sIdle
-        io.in.ready  := true.B
-        io.out.valid := io.in.valid
-        when(io.axi.r.resp =/= 0.U) {
-          io.out.bits.ctrl.excType  := ExceptionType.LoadAccessFault
-          io.out.bits.ctrl.excValid := true.B
-        }
+      when(rFire) {
+        io.out.valid := valid
+        resp         := io.axi.r.resp
+        readData     := memReadData
 
-        io.out.bits.debug.foreach(_.memRValid := true.B)
+        when(io.out.fire || !valid || io.flush) {
+          state := State.sIdle
+        }.otherwise {
+          savedResp := io.axi.r.resp
+          savedData := memReadData
+          state     := State.sDone
+        }
       }
     }
     is(State.sBWait) {
-      when(io.axi.b.valid && io.axi.b.ready) {
-        state        := State.sIdle
-        io.in.ready  := true.B
-        io.out.valid := io.in.valid
-        when(io.axi.b.resp =/= 0.U) {
-          io.out.bits.ctrl.excType  := ExceptionType.StoreAccessFault
-          io.out.bits.ctrl.excValid := true.B
-        }
+      when(bFire) {
+        io.out.valid := valid
+        resp         := io.axi.b.resp
 
-        io.out.bits.debug.foreach(_.memWValid := true.B)
+        when(io.out.fire || !valid || io.flush) {
+          state := State.sIdle
+        }.otherwise {
+          savedResp := io.axi.b.resp
+          state     := State.sDone
+        }
       }
     }
+    is(State.sDone) {
+      io.out.valid := valid
+      resp         := savedResp
+      readData     := savedData
 
+      when(io.out.fire || !valid || io.flush) {
+        state := State.sIdle
+      }
+    }
   }
 
-  when(ctrl.rdSel === RdSel.MEM) {
-    io.out.bits.gprWdata := memReadData
-  }
-
-  // 调试信息 (valid 在收到响应那拍置 1)
-  io.out.bits.debug.foreach { d =>
-    d.memAddr  := memAddr
-    d.memRdata := memReadData
-    d.memWdata := in.rdata2
-  }
-
-  when(ctrl.excValid) {
-    io.out.bits.ctrl.excType  := ctrl.excType
+  when(resp =/= 0.U && !ctrl.excValid) {
     io.out.bits.ctrl.excValid := true.B
+    io.out.bits.ctrl.excType  := Mux(ctrl.memR, ExceptionType.LoadAccessFault, ExceptionType.StoreAccessFault)
+  }
+
+  val memValid  = io.out.valid && !ctrl.excValid
+  val loadValid = memValid && ctrl.memR
+  io.out.bits.gprWdata := Mux(loadValid, readData, 0.U)
+  io.out.bits.debug.foreach { d =>
+    d.memRValid := loadValid
+    d.memWValid := memValid && ctrl.memWen
+    d.memAddr   := memAddr
+    d.memRdata  := io.out.bits.gprWdata
+    d.memWdata  := in.rdata2
   }
 
   // 性能计数 (*_cycles 为从发出请求到收到响应的周期数)
-  Perf.acc("lsu_reads", io.axi.r.valid && io.axi.r.ready)
-  Perf.acc("lsu_read_cycles", state === State.sArWait || state === State.sRWait)
-  Perf.acc("lsu_writes", io.axi.b.valid && io.axi.b.ready)
-  Perf.acc("lsu_write_cycles", state === State.sAwWait || state === State.sBWait)
-  Perf.acc("lsu_stall", !io.in.ready)
+  val readBusy  = state === State.sArWait || state === State.sRWait
+  val writeBusy = state === State.sAwWait || state === State.sBWait
+  val axiBusy   = readBusy || writeBusy
+  Perf.acc("lsu_reads", rFire)
+  Perf.acc("lsu_read_cycles", readBusy)
+  Perf.acc("lsu_writes", bFire)
+  Perf.acc("lsu_write_cycles", writeBusy)
+  // 包含结果已就绪、等待按序提交的周期。
+  Perf.acc("lsu_hold_cycles", valid && !io.out.fire && !io.flush)
 }

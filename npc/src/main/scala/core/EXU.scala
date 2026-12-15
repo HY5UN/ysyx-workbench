@@ -2,19 +2,20 @@ package top
 
 import chisel3._
 import chisel3.util._
-import _root_.circt.outputDir
-import os.stat
 import multiplier.SignedWallaceMultiplier
 
-class EXU2LSU extends IDU2EXU {
+class ExuToWbu extends WbuResult {
   val csrWdata = UInt(32.W)
-  val memAddr  = UInt(32.W)
 }
 
 class EXU(p: MDUParams) extends Module {
   val io   = IO(new Bundle {
-    val in  = Flipped(Decoupled(new IDU2EXU))
-    val out = Decoupled(new EXU2LSU)
+    val in    = Flipped(Decoupled(new IssToExu))
+    val out   = Decoupled(new ExuToWbu)
+    val flush = Input(Bool())
+
+    val pendingRd = Output(Valid(UInt(5.W)))
+    val mduActive = Output(Bool())
 
     val redirectEn = Output(Bool())
     val redirectPc = Output(UInt(32.W))
@@ -23,31 +24,43 @@ class EXU(p: MDUParams) extends Module {
 
     val fenceiValid = Output(Bool())
   })
-  val ctrl = io.in.bits.ctrl
+  val valid = RegInit(false.B)
+  val in    = RegEnable(io.in.bits, io.in.fire)
+  val ctrl  = in.ctrl
+
+  io.in.ready := !io.flush && (!valid || io.out.fire)
+  when(io.flush) {
+    valid := false.B
+  }.elsewhen(io.in.ready) {
+    valid := io.in.valid
+  }
+
+  io.pendingRd.valid := valid && ctrl.regWen && !ctrl.excValid
+  io.pendingRd.bits  := in.rd
 
   // ALU
   val alu = Module(new ALU())
-  alu.io.op1  := io.in.bits.op1
-  alu.io.op2  := io.in.bits.op2
+  alu.io.op1  := in.op1
+  alu.io.op2  := in.op2
   alu.io.ctrl := ctrl
 
-  BundleConnect(io.in.bits, io.out.bits)
+  BundleConnect(in, io.out.bits)
 
   // 分支
   val branchTaken = MuxLookup(ctrl.brOp, false.B)(
     Seq(
-      BranchOp.EQ  -> (io.in.bits.rdata1 === io.in.bits.rdata2),
-      BranchOp.NEQ -> (io.in.bits.rdata1 =/= io.in.bits.rdata2),
-      BranchOp.LT  -> (io.in.bits.rdata1.asSInt < io.in.bits.rdata2.asSInt),
-      BranchOp.GE  -> (io.in.bits.rdata1.asSInt >= io.in.bits.rdata2.asSInt),
-      BranchOp.LTU -> (io.in.bits.rdata1 < io.in.bits.rdata2),
-      BranchOp.GEU -> (io.in.bits.rdata1 >= io.in.bits.rdata2)
+      BranchOp.EQ  -> (in.rdata1 === in.rdata2),
+      BranchOp.NEQ -> (in.rdata1 =/= in.rdata2),
+      BranchOp.LT  -> (in.rdata1.asSInt < in.rdata2.asSInt),
+      BranchOp.GE  -> (in.rdata1.asSInt >= in.rdata2.asSInt),
+      BranchOp.LTU -> (in.rdata1 < in.rdata2),
+      BranchOp.GEU -> (in.rdata1 >= in.rdata2)
     )
   )
 
-  val pcImm = io.in.bits.pc + io.in.bits.imm
-  val pc4   = io.in.bits.pc + 4.U
-  val pcRs1 = (io.in.bits.rdata1 + io.in.bits.imm) & "hfffffffe".U
+  val pcImm = in.pc + in.imm
+  val pc4   = in.pc + 4.U
+  val pcRs1 = (in.rdata1 + in.imm) & "hfffffffe".U
   io.redirectPc := MuxLookup(ctrl.pcSel, pc4)(
     Seq(
       PcSel.IMM    -> pcImm,
@@ -55,66 +68,34 @@ class EXU(p: MDUParams) extends Module {
       PcSel.BRANCH -> Mux(branchTaken, pcImm, pc4)
     )
   )
-  val branchCorrect = (ctrl.pcSel === PcSel.BRANCH && io.in.bits.branchPreTaken === branchTaken)
-  // val branchCorrect = (ctrl.pcSel === PcSel.BRANCH && !branchTaken)
-  val needRedirect = !(ctrl.pcSel === PcSel.NEXT || branchCorrect)
-  io.redirectEn := !ctrl.excValid && io.out.valid && (needRedirect || ctrl.fencei)
+  val normalFire    = io.out.fire && !ctrl.excValid
+  val isBranch      = ctrl.pcSel === PcSel.BRANCH
+  val branchCorrect = isBranch && in.branchPreTaken === branchTaken
+  val needRedirect  = !(ctrl.pcSel === PcSel.NEXT || branchCorrect)
+  io.redirectEn  := normalFire && (needRedirect || ctrl.fencei)
+  io.fenceiValid := normalFire && ctrl.fencei
 
-  io.fenceiValid := ctrl.fencei && !ctrl.excValid && io.out.valid
-
-  io.branch.pc     := io.in.bits.pc
+  io.branch.pc     := in.pc
   io.branch.target := pcImm
-  io.branch.dir    := io.in.bits.imm(12)
-  io.branch.valid  := (ctrl.pcSel === PcSel.BRANCH) && !ctrl.excValid && io.out.valid
+  io.branch.dir    := in.imm(12)
+  io.branch.valid  := normalFire && isBranch
   io.branch.taken  := branchTaken
 
-  // 乘除法器
-  val mdu   = Module(new MDU(p))
+  val mdu = withReset(reset.asBool || io.flush) { Module(new MDU(p)) }
   val isMdu = ctrl.rdSel === RdSel.MDU && !ctrl.excValid
-  mdu.io.in.bits.a := Mux(isMdu, io.in.bits.op1, 0.U)
-  mdu.io.in.bits.b := Mux(isMdu, io.in.bits.op2, 0.U)
+  val started = RegInit(false.B)
+  io.mduActive := valid && isMdu
   mdu.io.ctrl      := ctrl
+  mdu.io.in.bits.a := Mux(isMdu, in.op1, 0.U)
+  mdu.io.in.bits.b := Mux(isMdu, in.op2, 0.U)
+  mdu.io.in.valid  := io.mduActive && !started
+  mdu.io.out.ready := io.out.ready
+  io.out.valid     := valid && (!isMdu || mdu.io.out.valid)
 
-  mdu.io.in.valid  := false.B
-  mdu.io.out.ready := false.B
-
-  io.in.ready  := false.B
-  io.out.valid := false.B
-
-  object State extends ChiselEnum {
-    val Idle, Busy = Value
-  }
-
-  val mduState = RegInit(State.Idle)
-  switch(mduState) {
-    is(State.Idle) {
-      io.in.ready := true.B
-      when(!isMdu) {
-        io.in.ready  := true.B
-        io.out.valid := io.in.valid
-      }.elsewhen(io.in.valid) {
-        io.in.ready     := false.B
-        mdu.io.in.valid := true.B
-        when(mdu.io.in.ready) {
-          mdu.io.out.ready := true.B
-          mduState         := State.Busy
-        }
-      }
-    }
-    is(State.Busy) {
-      mdu.io.out.ready := true.B
-
-      when(mdu.io.out.valid) {
-        mdu.io.out.ready := false.B
-
-        io.in.ready  := true.B
-        io.out.valid := io.in.valid
-      }
-      when(io.out.fire || !io.in.valid) {
-        mduState := State.Idle
-      }
-    }
-
+  when(io.flush || io.out.fire) {
+    started := false.B
+  }.elsewhen(mdu.io.in.fire) {
+    started := true.B
   }
 
   // 写回补充
@@ -126,19 +107,16 @@ class EXU(p: MDUParams) extends Module {
 
   io.out.bits.csrWdata := DontCare
   switch(ctrl.csrSel) {
-    is(CsrSel.RS1) { io.out.bits.csrWdata := io.in.bits.rdata1 }
+    is(CsrSel.RS1) { io.out.bits.csrWdata := in.rdata1 }
     is(CsrSel.ALU) { io.out.bits.csrWdata := alu.io.result }
   }
-  io.out.bits.memAddr  := alu.io.result
 
   // 性能计数 (在 EXU 离开时统计, 每条指令只计一次)
-  val perfFire = io.out.valid && io.out.ready && !ctrl.excValid
-  val isBranch = ctrl.pcSel === PcSel.BRANCH
-  Perf.acc("bp_branches", perfFire && isBranch)
-  Perf.acc("bp_mispredicts", perfFire && isBranch && !branchCorrect)
-  Perf.acc("bp_taken", perfFire && isBranch && branchTaken) // 实际跳转的分支
-  Perf.acc("bp_mispredict_taken", perfFire && isBranch && io.in.bits.branchPreTaken && !branchTaken)
-  Perf.acc("exu_redirects", perfFire && io.redirectEn)
+  Perf.acc("bp_branches", io.branch.valid)
+  Perf.acc("bp_mispredicts", io.branch.valid && !branchCorrect)
+  Perf.acc("bp_taken", io.branch.valid && branchTaken) // 实际跳转的分支
+  Perf.acc("bp_mispredict_taken", io.branch.valid && in.branchPreTaken && !branchTaken)
+  Perf.acc("exu_redirects", io.redirectEn)
 
 }
 
@@ -222,14 +200,13 @@ class Multiplier(p: MDUParams) extends Module {
   mul.b       := Cat(bSigned && io.in.bits.b(31), io.in.bits.b).asSInt
   io.out.bits := Mux(mduOp === MduOp.MUL, mul.z(31, 0), mul.z(63, 32))
 
-  io.in.ready := true.B
-
   if (p.nStages == 0) {
+    io.in.ready  := io.out.ready
     io.out.valid := io.in.valid
-
   } else {
     val valids = RegInit(0.U(p.nStages.W))
-    when(io.out.ready) {
+    io.in.ready := !io.out.valid || io.out.ready
+    when(io.in.ready) {
       valids := Cat(io.in.valid, valids) >> 1
     }
     io.out.valid := valids(0).asBool
@@ -274,7 +251,7 @@ class Divider(p: MDUParams) extends Module {
   val diff    = shifted - Cat(0.U(1.W), dsr)
   val ge      = !diff(32)
 
-  io.in.ready  := state =/= State.Busy
+  io.in.ready  := state === State.Idle || (state === State.Done && io.out.ready)
   io.out.valid := state === State.Done
 
   when(io.in.fire) {

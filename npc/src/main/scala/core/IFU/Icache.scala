@@ -19,10 +19,13 @@ class ICache(p: ICacheParams) extends Module {
     val out = Decoupled(new ICA2IDU)
     val in  = Flipped(Decoupled(new IFU2ICA))
 
+    val flush       = Input(Bool())
     val fenceiValid = Input(Bool())
   })
-  val pc   = io.in.bits.pc
-  val inst = io.out.bits.inst
+  val valid = RegInit(false.B)
+  val req   = RegEnable(io.in.bits, io.in.fire)
+  val pc    = req.pc
+  val inst  = io.out.bits.inst
 
   DriveZeroSinks(io.axi)
 
@@ -67,25 +70,29 @@ class ICache(p: ICacheParams) extends Module {
   io.axi.ar.len   := (p.wordsPerBlock - 1).U
   io.axi.r.ready  := state === State.sRWait
 
-  io.out.bits.excType := ExceptionType.InstructionAccessFault
-  val excValidReg = RegInit(false.B)
-  io.out.bits.excValid := excValidReg
-  BundleConnect(io.in.bits, io.out.bits)
-  io.in.ready          := false.B
-  io.out.valid         := false.B
+  val flush = io.flush || io.fenceiValid
+  val fault = RegInit(false.B)
+  val miss  = state === State.sIdle && valid && !flush && !hit && !fault
+  BundleConnect(req, io.out.bits)
+  io.out.bits.excType  := ExceptionType.InstructionAccessFault
+  io.out.bits.excValid := fault
+  io.out.valid         := state === State.sIdle && valid && !flush && (hit || fault)
+  io.in.ready          := state === State.sIdle && !flush && (!valid || io.out.fire)
+
+  when(flush) {
+    valid := false.B
+    fault := false.B
+  }.elsewhen(io.in.ready) {
+    valid := io.in.valid
+    fault := false.B
+  }
 
   switch(state) {
     is(State.sIdle) {
-      io.in.ready := true.B
-
-      excValidReg := false.B
-
-      when(hit) {
+      when(io.out.fire && hit) {
         if (p.ways > 1) PLRU.access(plruBits.get(index), wayHitIdx)
-        io.out.valid := io.in.valid
-
-      }.elsewhen(io.in.valid) {
-        io.in.ready                 := false.B
+      }
+      when(miss) {
         refillOffset                := 0.U
         validArr(index)(replaceWay) := false.B
         state                       := State.sArWait
@@ -98,24 +105,20 @@ class ICache(p: ICacheParams) extends Module {
     }
     is(State.sRWait) {
       when(io.axi.r.valid) {
-        cache(index)(replaceWay).data(refillOffset) := io.axi.r.data
-        refillOffset                                := refillOffset + 1.U
-        when(io.axi.r.last) {
-          // refill 期间 IFU→ICA 级寄存器被 stall 锁住, pc 不变, 填入的行与 tag 一致,
-          // 即使期间发生冲刷 (错误路径) 也可以安全保留
-          validArr(index)(replaceWay)  := true.B
-          if (p.ways > 1) PLRU.access(plruBits.get(index), replaceWay)
-          cache(index)(replaceWay).tag := tag
+        val failed = io.axi.r.resp =/= 0.U
+        when(valid && !flush) {
+          cache(index)(replaceWay).data(refillOffset) := io.axi.r.data
+          refillOffset := refillOffset + 1.U
+          when(failed) { fault := true.B }
 
-          state := State.sIdle
+          when(io.axi.r.last && !fault && !failed) {
+            cache(index)(replaceWay).tag := tag
+            validArr(index)(replaceWay)  := true.B
+          }
         }
-        when(io.axi.r.resp =/= 0.U) {
-          excValidReg := true.B
-        }
-
+        when(io.axi.r.last) { state := State.sIdle }
       }
     }
-
   }
 
   when(io.fenceiValid) {
@@ -123,9 +126,8 @@ class ICache(p: ICacheParams) extends Module {
   }
 
   // 性能计数
-  // in.ready 不反映下游阻塞, 用 out.fire 才能保证每条指令只计一次
   Perf.acc("ifu_fetched", io.out.fire)                    // 送入译码的指令数 (含之后被冲刷的)
-  Perf.acc("icache_misses", state === State.sIdle && io.in.valid && !hit)
+  Perf.acc("icache_misses", miss)
   Perf.acc("icache_refill_cycles", state =/= State.sIdle) // 从发出读请求到最后一拍数据
   Perf.param("icache_bytes", p.bytes)
   Perf.param("icache_block_bytes", p.blockBytes)

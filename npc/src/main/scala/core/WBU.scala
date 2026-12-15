@@ -2,67 +2,82 @@ package top
 import chisel3._
 import chisel3.util._
 
+// CommitQ 只记录通路，以下公共字段由 EXU / LSU 随结果返回。
+class WbuResult extends Bundle {
+  val ctrl     = new CtrlBundle
+  val rd       = UInt(5.W)
+  val gprWdata = UInt(32.W)
+  val pc       = UInt(32.W)
+  val inst     = UInt(32.W)
+  val debug    = Option.when(Sim.enabled)(new DebugInfo)
+}
+
 class WBU extends Module {
   val io = IO(new Bundle {
-    val in       = Flipped(Decoupled(new LSU2WBU))
+    val exu = Flipped(Decoupled(new ExuToWbu))
+    val lsu = Flipped(Decoupled(new LsuToWbu))
+    val cq  = Flipped(Decoupled(new CommitQIO))
+
     val rd       = Output(UInt(5.W))
     val wen      = Output(Bool())
     val wdata    = Output(UInt(32.W))
     val csrWen   = Output(Bool())
+    val csrWaddr = Output(UInt(12.W))
     val csrWdata = Output(UInt(32.W))
 
     val wbuRedirectPc = Input(UInt(32.W))
-    val excType     = Output(ExceptionType())
-    val excValid    = Output(Bool())
-    val mret        = Output(Bool())
+    val excType       = Output(ExceptionType())
+    val excValid      = Output(Bool())
+    val excPc         = Output(UInt(32.W))
+    val mret          = Output(Bool())
 
     val redirectEn = Output(Bool())
     val redirectPc = Output(UInt(32.W))
   })
 
-  val ctrl = io.in.bits.ctrl
+  val fu      = io.cq.bits.fu
+  val headExu = io.cq.valid && fu === Fu.EXU
+  val headLsu = io.cq.valid && fu === Fu.LSU
 
-  io.wen      := false.B
-  io.csrWen   := false.B
-  io.mret     := false.B
-  io.excValid := false.B
+  io.exu.ready := headExu
+  io.lsu.ready := headLsu
+  io.cq.ready  := io.exu.fire || io.lsu.fire
+  val commit = io.cq.fire
 
-  when(io.in.valid) {
-    when(!ctrl.excValid) {
-      io.wen    := ctrl.regWen
-      io.csrWen := ctrl.csrWen
-      io.mret   := ctrl.mret
-    }.otherwise {
-      io.excValid := true.B
-    }
+  val result = Wire(new WbuResult)
+  when(headLsu) {
+    BundleConnect(io.lsu.bits, result)
+  }.otherwise {
+    BundleConnect(io.exu.bits, result)
   }
 
-  io.rd    := io.in.bits.rd
-  io.wdata := io.in.bits.gprWdata
+  val ctrl   = result.ctrl
+  val normal = commit && !ctrl.excValid
 
+  io.wen   := normal && ctrl.regWen
+  io.rd    := result.rd
+  io.wdata := result.gprWdata
+
+  io.csrWen   := normal && headExu && ctrl.csrWen
+  io.csrWaddr := result.inst(31, 20)
+  io.csrWdata := io.exu.bits.csrWdata
+
+  io.excValid := commit && ctrl.excValid
+  io.excType  := ctrl.excType
+  io.excPc    := result.pc
+  io.mret     := normal && headExu && ctrl.mret
+
+  io.redirectEn := io.excValid || io.mret
   io.redirectPc := io.wbuRedirectPc
 
-  // io.csrWdata := MuxLookup(ctrl.csrSel, 0.U)(
-  //   Seq(
-  //     CsrSel.RS1 -> io.in.bits.rdata1,
-  //     CsrSel.ALU -> io.in.bits.result
-  //   )
-  // )
-  io.csrWdata := io.in.bits.csrWdata
-  io.excType  := ctrl.excType
-
-  io.in.ready := true.B
-
-  io.redirectEn := (ctrl.mret || ctrl.excValid) && io.in.valid
-
   // difftest: 指令提交
-  Difftest.commit(io.in.valid, io.in.bits.pc, io.in.bits.inst, io.in.bits.debug)
+  Difftest.commit(commit, result.pc, result.inst, result.debug)
 
   // 性能计数
-  Perf.acc("instrs", io.in.valid) // stable 指标, 不可删除
+  Perf.acc("instrs", commit) // stable 指标, 不可删除
   Perf.seq(
     "commit",
-    io.in.valid,
+    commit,
     Seq(
       "r"      -> (ctrl.pcit === PfmCntInstType.R),
       "i"      -> (ctrl.pcit === PfmCntInstType.I),

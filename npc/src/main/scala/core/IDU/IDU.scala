@@ -3,10 +3,9 @@ package top
 import chisel3._
 import chisel3.util._
 
-class IDU2EXU extends ICA2IDU {
+class IDU2ISS extends ICA2IDU {
   val rd       = UInt(5.W)
   val imm      = UInt(32.W)
-  // val pc4 = UInt(32.W)
   val gprWdata = UInt(32.W)
 
   val ctrl   = new CtrlBundle
@@ -19,7 +18,7 @@ class IDU2EXU extends ICA2IDU {
 class IDU extends Module {
   val io = IO(new Bundle {
     val in       = Flipped(Decoupled(new ICA2IDU))
-    val out      = Decoupled(new IDU2EXU)
+    val out      = Decoupled(new IDU2ISS)
     val rs1      = Output(UInt(5.W))
     val rs2      = Output(UInt(5.W))
     val rdata1   = Input(UInt(32.W))
@@ -109,7 +108,7 @@ class IDU extends Module {
   io.raw.csrR := ctrl.op2Sel === Op2Sel.CSR || ctrl.rdSel === RdSel.CSR
 
   io.out.valid := io.in.valid && !io.raw.stall
-  io.in.ready  := !io.raw.stall
+  io.in.ready  := io.out.ready && !io.raw.stall
 
   // 性能计数
   Perf.acc("idu_empty", !io.in.valid) // 前端没有送来指令
