@@ -33,6 +33,11 @@ jobs:
   build:
     if: github.ref == 'refs/heads/master' # github-pages environment 默认只允许默认分支
     runs-on: ubuntu-24.04
+    # 重跑 build 时避免与之前的产物重名. 只重跑 deploy 时沿用上次 build 输出的名称.
+    env:
+      PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}
+    outputs:
+      artifact_name: ${{ env.PAGES_ARTIFACT }}
     steps:
       # 不用 actions/checkout, 原因见 perf-cloud.yml
       - name: Checkout
@@ -56,6 +61,7 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
+          name: ${{ env.PAGES_ARTIFACT }}
           path: ${{ runner.temp }}/dashboard
 
   deploy:
@@ -75,3 +81,5 @@ jobs:
       - name: Deploy
         id: deploy
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.build.outputs.artifact_name }}
