@@ -137,8 +137,6 @@ __attribute__((section(".init"))) void _trm_init()
 {
   first_bootloader();
   second_bootloader();
-  // The copied SDRAM text may still be dirty in the write-back DCache.
-  asm volatile("fence.i" ::: "memory");
   init_uart();
   print_sections();
 

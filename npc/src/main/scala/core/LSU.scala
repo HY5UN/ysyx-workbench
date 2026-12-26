@@ -6,6 +6,7 @@ import chisel3.util._
 class LsuToWbu extends WbuResult
 
 class MemReq extends Bundle {
+  val cacheable = Bool()
   val addr  = UInt(32.W)
   val wen   = Bool()
   val size  = UInt(2.W)
@@ -18,7 +19,7 @@ class MemResp extends Bundle {
   val error = Bool()
 }
 
-class LSU extends Module {
+class LSU(isNPC: Boolean) extends Module {
   val io = IO(new Bundle {
     val in    = Flipped(Decoupled(new IssToLsu))
     val out   = Decoupled(new LsuToWbu)
@@ -68,6 +69,12 @@ class LSU extends Module {
     valid := io.in.valid
   }
 
+  // Flash/SRAM 中的启动代码直接搬运到 SDRAM，应用访问 MMIO 也走单拍。
+  def inRam(addr: UInt): Bool =
+    if (isNPC) addr(31, 26) === "b100000".U // 0x80000000, 64 MiB
+    else addr(31, 27) === "b10100".U       // 0xa0000000, 128 MiB
+
+  io.req.bits.cacheable := inRam(in.pc) && inRam(memAddr)
   io.req.valid      := state === State.sReq && !io.flush
   io.req.bits.addr  := memAddr
   io.req.bits.wen   := ctrl.memWen

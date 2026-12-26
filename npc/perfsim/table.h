@@ -56,8 +56,4 @@ public:
     void invalidate() {
         for (auto &slot : slots) slot.valid = false;
     }
-    template<class F> void scan(F visit) {
-        for (auto &slot : slots)
-            if (slot.valid) visit(slot.key, slot.value);
-    }
 };

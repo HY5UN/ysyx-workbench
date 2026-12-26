@@ -176,7 +176,7 @@ category = "缓存与访存"
 expr = "1000 * sim.counters.dcache_misses / sim.stable.instrs"
 unit = "次/千指令"
 dir = -1
-note = "两条曲线均按提交指令数归一化。脏行写回包括替换和 fence.i 清理。"
+note = "两条曲线均按提交指令数归一化。写回包括脏行替换和旁路访问前的脏行写回。"
 
 [[metric]]
 id = "dcache_wb_per_ki"

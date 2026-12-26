@@ -21,12 +21,12 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
   val iss = Module(new Issue())
   val cq  = Module(new CommitQ())
   val exu = Module(new EXU(p.mdu))
-  val lsu = Module(new LSU())
+  val lsu = Module(new LSU(ifu.isNPC))
   val dca = Module(new DCache(p.dcache))
   val wbu = Module(new WBU())
 
   val flush = wbu.io.redirectEn || exu.io.redirectEn
-  ica.io.flush := flush || dca.io.cleaning
+  ica.io.flush := flush
   exu.io.flush := flush
   lsu.io.flush := flush
   cq.io.flush  := flush
@@ -106,7 +106,6 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
   AXI4Bridge.connect(arb.io.m, io.master)
 
   // fencei
-  dca.io.fencei := exu.io.fenceiValid
   ica.io.fenceiValid := exu.io.fenceiValid
 
   // 仿真专用: difftest 与性能计数器, 各模块内部登记, 这里统一收集 (ENABLE_DPIC=0 时不生成)

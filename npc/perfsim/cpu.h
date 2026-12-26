@@ -44,7 +44,7 @@ class CPU {
             ++mispredicts;
             if (!x.taken) x.target = x.ins.pc + 4;
         } else if (x.ins.fencei()) {
-            front.fence(cycles + 1 + lsu.cache.clean(mem));
+            front.cache.invalidate();
         } else if (x.ins.op() != 0x6f && x.ins.op() != 0x67) {
             return false;
         }
@@ -82,7 +82,7 @@ public:
                 flush = commit();
             }
             if (!flush) issue();
-            front.tick(mem, cycles, flush);
+            front.tick(mem, flush);
             // Refilled lines become visible next cycle.
             if (done == ReadBus::IFU) front.complete(mem);
             if (done == ReadBus::LSU) lsu.complete(mem);

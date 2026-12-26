@@ -52,9 +52,4 @@ public:
     }
 
     void invalidate() { lines.invalidate(); }
-    u64 clean(Memory &mem) {
-        u64 delay = params.bytes / params.blockBytes; // scan one slot per clock
-        lines.scan([&](u32 key, Line &line) { delay += writeback(mem, key, line); });
-        return delay;
-    }
 };

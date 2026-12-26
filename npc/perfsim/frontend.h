@@ -42,7 +42,6 @@ class Frontend {
     std::optional<Inst> fetch;
     std::optional<u32> target;
     bool refill = false;
-    u64 resume = 0;
 
 public:
     Predictor btb;
@@ -62,15 +61,11 @@ public:
         fetch.reset(); // outstanding burst still drains
         decode.reset();
     }
-    void fence(u64 until) {
-        cache.invalidate();
-        resume = until;
-    }
 
     void predict() { target = btb.tick(pc); }
-    void tick(Memory &mem, u64 now, bool flush) {
+    void tick(Memory &mem, bool flush) {
         if (refill) ++busy;
-        if (flush || refill || now < resume) return;
+        if (flush || refill) return;
         if (fetch) {
             auto *word = cache.lookup(fetch->pc, !decode);
             if (!word) {
