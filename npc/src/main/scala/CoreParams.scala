@@ -26,6 +26,25 @@ case class ICacheParams(
   def indexLen:      Int = log2Ceil(sets)
 }
 
+case class DCacheParameters(
+  bytes:      Int = 128,
+  blockBytes: Int = 16,
+  ways:       Int = 2) {
+  require(blockBytes >= 4 && isPow2(blockBytes), "blockBytes must be a power of 2 and at least 4")
+  require(wordsPerBlock <= 256, "a DCache line must fit in one AXI4 INCR burst")
+  require(ways > 0 && isPow2(ways), "ways must be a positive power of 2")
+  require(bytes > 0 && bytes % blockBytes == 0, "bytes must be a positive multiple of blockBytes")
+  require(blocks % ways == 0, "number of blocks must be a multiple of ways")
+  require(isPow2(sets), "number of sets must be a power of 2")
+
+  def blocks:        Int = bytes / blockBytes
+  def sets:          Int = blocks / ways
+  def wordsPerBlock: Int = blockBytes / 4
+  def offsetLen:     Int = log2Ceil(blockBytes)
+  def indexLen:      Int = log2Ceil(sets)
+  def tagWidth:      Int = CoreConsts.XLEN - offsetLen - indexLen
+}
+
 case class BTBParams(
   numEntries: Int = 4,
   assoc: Int = 4) {
@@ -55,4 +74,5 @@ case class CoreParams(
   xlen:   Int = CoreConsts.XLEN,
   icache: ICacheParams = ICacheParams(),
   btb:    BTBParams = BTBParams(),
-  mdu:    MDUParams = MDUParams())
+  mdu:    MDUParams = MDUParams(),
+  dcache: DCacheParameters = DCacheParameters())

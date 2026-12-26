@@ -1,0 +1,254 @@
+From 49d953dfd95d1b30ad411d0ded9d15a4632c4704 Mon Sep 17 00:00:00 2001
+From: Sun Haoyi <2991339684@qq.com>
+Date: Sat, 26 Dec 2026 10:16:16 +0800
+Subject: [PATCH] delayer: calibrate AXI write bursts and response timing
+
+---
+ Makefile                   |   8 +++
+ src/amba/AXI4Delayer.scala | 112 +++++++++++++++----------------------
+ test/axi_write.cpp         |  81 +++++++++++++++++++++++++++
+ 3 files changed, 133 insertions(+), 68 deletions(-)
+ create mode 100644 test/axi_write.cpp
+
+diff --git a/Makefile b/Makefile
+index c30262ea..6bdd9a86 100644
+--- a/Makefile
++++ b/Makefile
+@@ -26,3 +26,11 @@ dev-init:
+ 	cd rocket-chip && git apply ../patch/rocket-chip.patch
+ 
+ .PHONY: verilog clean dev-init
++
++.PHONY: check-axi-write
++check-axi-write: $(V_FILE_FINAL)
++	verilator --cc --exe --build --top-module AXI4DelayerChisel \
++		--Mdir build/axi-write $< $(abspath test/axi_write.cpp)
++	@set -e; for r in 0 65536 81920 163840 327680; do \
++		build/axi-write/VAXI4DelayerChisel +soc_delay_q16=$$r; \
++	done
+diff --git a/src/amba/AXI4Delayer.scala b/src/amba/AXI4Delayer.scala
+index cd96a05e..c0a88110 100644
+--- a/src/amba/AXI4Delayer.scala
++++ b/src/amba/AXI4Delayer.scala
+@@ -39,7 +39,7 @@ class AXI4DelayerChisel extends Module {
+   // ------------------------------------------------------------------
+   // 定点延迟系数
+   //  - r_extra (= r-1): 用于 "握手发起那一拍已经算 1 拍" 的场景
+-  //    (ar.ready / 第一个 rvalid / aw.ready / b.valid)
++  //    (ar.ready / 第一个 rvalid / aw.ready / w.ready / b.valid)
+   //  - r_full  (= r)  : 用于后续 rvalid 之间"固定间隔 r"的场景
+   // ------------------------------------------------------------------
+   val r_scaled      = Mux(enableDelay, rQ16 - oneQ16, 0.U(64.W))
+@@ -168,79 +168,55 @@ class AXI4DelayerChisel extends Module {
+   }
+ 
+   // ==================================================================
+-  // 写通道 1: AW 握手延迟 (aw.ready), 与 AR 完全对称
++  // 写通道: 同时只跟踪一笔写，AW 和 W 可以独立握手。
++  // 下游接收后屏蔽重复发送，直到上游也完成握手。每个实际等待周期
++  // (含握手) 累加 r-1，W 的小数部分跨拍保留，整笔只舍入一次。
+   // ==================================================================
+-  val awState   = RegInit(HsState.sIdle)
+-  val awCounter = RegInit(0.U(64.W))
+-
+-  io.in.aw.ready := false.B
+-
+-  switch(awState) {
+-    is(HsState.sIdle) {
+-      when(io.in.aw.valid) {
+-        when(io.out.aw.ready) {
+-          awCounter := fixedToInt(r_scaled)
+-          awState   := HsState.sDelay
+-        }.otherwise {
+-          awState := HsState.sWait
+-        }
+-      }
+-    }
+-    is(HsState.sWait) {
+-      awCounter := awCounter + r_scaled
+-      when(io.out.aw.ready) {
+-        awCounter := fixedToInt(awCounter + r_scaled)
+-        awState   := HsState.sDelay
+-      }
+-    }
+-    is(HsState.sDelay) {
+-      io.out.aw.valid := false.B
+-      when(awCounter === 0.U) {
+-        io.in.aw.ready := true.B
+-        awState        := HsState.sIdle
+-      }.otherwise {
+-        awCounter := awCounter - 1.U
+-      }
+-    }
+-  }
+-
+-  // ==================================================================
+-  // 写通道 2: B 响应延迟, 不考虑突发, 与"第一个rvalid"逻辑同构
+-  // (w 通道直接 bulk-connect 透传, 不做延迟)
+-  // ==================================================================
+-  val wrActive  = RegInit(false.B)
+-  val bPrefix   = RegInit(0.U(64.W))
+-  val bFwdBusy  = RegInit(false.B)
+-  val bFwdCount = RegInit(0.U(64.W))
+-  val bFwdReg   = Reg(new AXI4BundleB(axiParams))
+-
+-  when(awState === HsState.sIdle && io.in.aw.valid) { // 与 AW 共享同一个 t0
+-    wrActive := true.B
+-    bPrefix  := 0.U
++  def delayRequest(valid: Bool, ready: Bool, closed: Bool): (Bool, Bool, UInt) = {
++    val pending = RegInit(false.B)
++    val delay   = RegInit(rounding_comp.pad(64))
++    val offer   = valid && !closed && !pending
++    val sent    = pending || (offer && ready)
++    val next    = Mux(pending, delay - oneQ16, Mux(offer, delay + r_scaled, delay))
++    val ack     = sent && next < oneQ16
++
++    pending := sent && !ack
++    delay   := Mux(io.in.b.fire, rounding_comp, next)
++    // 已经向上游确认的通道不再影响 B 的时刻。
++    (offer, ack, Mux(closed && !pending, 0.U, next))
+   }
+ 
+-  io.out.b.ready := true.B
+-  val bArrived = io.out.b.valid && io.out.b.ready
+-
+-  when(bArrived) {
+-    bFwdReg   := io.out.b.bits
+-    bFwdCount := fixedToInt(bPrefix + r_scaled)
+-    bFwdBusy  := true.B
+-    wrActive  := false.B
+-  }.elsewhen(wrActive) {
+-    bPrefix := bPrefix + r_scaled
++  val awSent   = RegInit(false.B)
++  val lastSent = RegInit(false.B)
++  val (awOffer, awAck, awDelay) = delayRequest(io.in.aw.valid, io.out.aw.ready, awSent)
++  val (wOffer, wAck, wDelay)    = delayRequest(io.in.w.valid, io.out.w.ready, lastSent)
++  io.out.aw.valid := awOffer
++  io.in.aw.ready  := awAck
++  io.out.w.valid  := wOffer
++  io.in.w.ready   := wAck
++
++  when(io.out.aw.fire) { awSent := true.B }
++  when(io.out.w.fire && io.out.w.bits.last) { lastSent := true.B }
++  when(io.in.b.fire) {
++    awSent   := false.B
++    lastSent := false.B
+   }
+ 
+-  io.in.b.valid := false.B
+-  io.in.b.bits  := bFwdReg
+-  when(bFwdBusy) {
+-    when(bFwdCount === 0.U) {
+-      io.in.b.valid := true.B
+-      when(io.in.b.ready) { bFwdBusy := false.B }
+-    }.otherwise {
+-      bFwdCount := bFwdCount - 1.U
+-    }
++  // 下游收到 AW 和 WLAST 后，只放大到 BVALID 的剩余时间。
++  // 继承尚未付完的握手延迟，避免再次放大 W 拍间已经插入的等待。
++  // BVALID 出现后由下游保持响应，直到延迟结束且上游就绪。
++  val requestsDone = awSent && lastSent
++  val bDelay       = RegInit(0.U(64.W))
++  when(!requestsDone) {
++    bDelay := Mux(awDelay > wDelay, awDelay, wDelay) + r_scaled
++  }.elsewhen(!io.out.b.valid) {
++    bDelay := bDelay + r_scaled
++  }.elsewhen(bDelay >= oneQ16) {
++    bDelay := bDelay - oneQ16
+   }
++  val forwardB = requestsDone && bDelay < oneQ16
++  io.in.b.valid  := forwardB && io.out.b.valid
++  io.out.b.ready := forwardB && io.in.b.ready
+ 
+   // 未启用延迟时覆盖上面所有驱动, 恢复直通
+   when(!enableDelay) {
+diff --git a/test/axi_write.cpp b/test/axi_write.cpp
+new file mode 100644
+index 00000000..33e958f3
+--- /dev/null
++++ b/test/axi_write.cpp
+@@ -0,0 +1,81 @@
++#include "VAXI4DelayerChisel.h"
++#include <algorithm>
++#include <cassert>
++#include <cstdio>
++
++static void tick(VAXI4DelayerChisel &dut) {
++  dut.clock = 1;
++  dut.eval();
++  dut.clock = 0;
++  dut.eval();
++}
++
++// Count cycles from the first VALID, inclusive. The slave stalls AW and
++// W independently and holds B until the master accepts it.
++static void burst(VAXI4DelayerChisel &d, int ratio, int beats, int awWait,
++                  int wWait, int tail, int midWait = 0) {
++  auto scaled = [=](int cycles) { return (cycles * ratio + 32768) >> 16; };
++  int aw = 0, words = 0, acknowledged = 0, responseAt = 0;
++  int expectedB = scaled(std::max(awWait + 1, wWait + beats + midWait) + tail);
++  d.io_in_awvalid = 1;
++  d.io_in_awlen = beats - 1;
++  d.io_in_awburst = 1;
++  d.io_in_awsize = 2;
++  d.io_in_awid = 7;
++  d.io_in_wstrb = 15;
++  d.io_out_bid = 7;
++  d.io_out_bresp = 2;
++
++  for (int t = 1; t <= expectedB + 3; ++t) {
++    d.io_in_wvalid = acknowledged < beats;
++    d.io_in_wdata = 100 + acknowledged;
++    d.io_in_wlast = acknowledged == beats - 1;
++    d.io_out_awready = t > awWait;
++    // Also exercise backpressure in the middle of a burst.
++    d.io_out_wready = t > wWait && (words != 2 || t > scaled(wWait + 2) + midWait);
++    d.io_out_bvalid = responseAt && t >= responseAt;
++    d.io_in_bready = t == expectedB + 3;
++    d.eval();
++
++    if (d.io_out_awvalid && d.io_out_awready) {
++      assert(!aw && d.io_out_awlen == beats - 1 && d.io_out_awid == 7);
++      aw++;
++    }
++    if (d.io_out_wvalid && d.io_out_wready) {
++      assert(words < beats && d.io_out_wdata == 100u + words);
++      assert(d.io_out_wlast == (words == beats - 1));
++      words++;
++    }
++    if (aw && words == beats && !responseAt) responseAt = t + tail;
++    bool acceptAW = d.io_in_awvalid && d.io_in_awready;
++    bool acceptW = d.io_in_wvalid && d.io_in_wready;
++    assert(acceptAW == (t == scaled(awWait + 1)));
++    int elapsed = wWait + acknowledged + 1 + (acknowledged >= 2 ? midWait : 0);
++    assert(acceptW == (acknowledged < beats && t == scaled(elapsed)));
++    assert(d.io_in_bvalid == (t >= expectedB));
++    if (d.io_in_bvalid) assert(d.io_in_bid == 7 && d.io_in_bresp == 2);
++    assert((d.io_out_bvalid && d.io_out_bready) == (t == expectedB + 3));
++    tick(d);
++    if (acceptAW) d.io_in_awvalid = 0;
++    if (acceptW) acknowledged++;
++  }
++  assert(aw == 1 && words == beats && acknowledged == beats);
++}
++
++int main(int argc, char **argv) {
++  Verilated::commandArgs(argc, argv);
++  int q16 = 0;
++  if (argc != 2 || std::sscanf(argv[1], "+soc_delay_q16=%d", &q16) != 1) return 2;
++  VAXI4DelayerChisel d;
++  d.reset = 1;
++  d.clock = 0;
++  d.eval();
++  d.io_in_arvalid = d.io_out_rvalid = 0;
++  tick(d);
++  d.reset = 0;
++  int ratio = std::max(65536, q16);
++  burst(d, ratio, 4, 0, 0, 1);
++  burst(d, ratio, 1, 3, 0, 2);
++  burst(d, ratio, 8, 0, 2, 3, 2);
++  std::printf("AXI write timing passed (Q16=%d)\n", q16);
++}
+-- 
+2.43.0
+

@@ -22,10 +22,11 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
   val cq  = Module(new CommitQ())
   val exu = Module(new EXU(p.mdu))
   val lsu = Module(new LSU())
+  val dca = Module(new DCache(p.dcache))
   val wbu = Module(new WBU())
 
   val flush = wbu.io.redirectEn || exu.io.redirectEn
-  ica.io.flush := flush
+  ica.io.flush := flush || dca.io.cleaning
   exu.io.flush := flush
   lsu.io.flush := flush
   cq.io.flush  := flush
@@ -98,11 +99,14 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
   val clint = Module(new CLINT())
 
   ica.io.axi <> arb.io.sIFU
-  lsu.io.axi <> clint.io.lsu
+  lsu.io.req <> dca.io.req
+  lsu.io.resp <> dca.io.resp
+  dca.io.axi <> clint.io.lsu
   clint.io.out <> arb.io.sLSU
   AXI4Bridge.connect(arb.io.m, io.master)
 
   // fencei
+  dca.io.fencei := exu.io.fenceiValid
   ica.io.fenceiValid := exu.io.fenceiValid
 
   // 仿真专用: difftest 与性能计数器, 各模块内部登记, 这里统一收集 (ENABLE_DPIC=0 时不生成)
@@ -114,7 +118,7 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
     // 队头等待时向另一通路发射。实际执行重叠按 AXI 事务和 MDU 计算的交集统计，允许任一通路在队头。
     Perf.acc("issue_under_lsu", headWaitLsu && iss.io.exu.fire)
     Perf.acc("issue_under_mdu", headWaitMdu && iss.io.lsu.fire)
-    Perf.acc("mdu_lsu_overlap_cycles", mduBusy && Sim.tap(lsu.axiBusy))
+    Perf.acc("mdu_lsu_overlap_cycles", mduBusy && Sim.tap(dca.axiBusy))
 
     // 每拍一个发射槽，后端反压优先于 RAW。队头能提交时，反压来自仍占用目标通路的年轻指令。
     val tdValid   = idu.io.in.valid

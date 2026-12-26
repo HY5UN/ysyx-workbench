@@ -29,6 +29,7 @@ class CLINT extends Module {
 
     io.lsu.ar.ready := true.B
     io.lsu.r.valid  := true.B
+    io.lsu.r.resp   := 0.U
     io.lsu.r.last   := true.B
 
   }

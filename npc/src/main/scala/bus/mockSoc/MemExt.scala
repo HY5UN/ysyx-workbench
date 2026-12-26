@@ -12,57 +12,50 @@ class MemExt extends Module {
   val mem = Module(new MemHelper())
   mem.io.clock := clock
   mem.io.reset := reset
-  mem.io.wen   := false.B
-  mem.io.ren   := false.B
+  mem.io.ren := false.B
 
-  object State extends ChiselEnum {
-    val sIdle, sWait, sDone = Value
+  // One outstanding write. Accept AW first, then stream one W beat per clock.
+  object WriteState extends ChiselEnum {
+    val Addr, Data, Resp = Value
   }
-  val waddrReg = RegInit(0.U(32.W))
-  val wdataReg = RegInit(0.U(32.W))
-  val wmaskReg = RegInit(0.U(4.W))
+  val wstate = RegInit(WriteState.Addr)
+  val waddr = Reg(UInt(32.W))
+  val step = Reg(UInt(3.W))
+  val remaining = Reg(UInt(8.W)) // AWLEN is the number of beats after the first
+  val badWrite = RegInit(false.B)
+  val aw = io.axi.aw
+  val w = io.axi.w
+  val b = io.axi.b
+  aw.ready := wstate === WriteState.Addr
+  w.ready  := wstate === WriteState.Data
+  b.valid  := wstate === WriteState.Resp
+  b.id     := RegEnable(aw.id, aw.valid && aw.ready)
+  b.resp   := Mux(badWrite, 2.U, 0.U)
 
-  val wstate = RegInit(State.sIdle)
-  val bstate = RegInit(State.sIdle)
+  mem.io.waddr := waddr
+  mem.io.wdata := w.data
+  mem.io.wstrb := w.strb
+  mem.io.wen   := w.valid && w.ready && !badWrite
 
-  switch(wstate) {
-    is(State.sIdle) {
-      io.axi.w.ready := true.B
-      when(io.axi.w.valid) {
-        wstate   := State.sDone
-        wdataReg := io.axi.w.data
-        wmaskReg := io.axi.w.strb
-      }
-    }
-    is(State.sDone) {
-      io.axi.w.ready := false.B
-      when(io.axi.b.ready && io.axi.b.valid) {
-        wstate := State.sIdle
-      }
-    }
+  when(aw.valid && aw.ready) {
+    waddr := aw.addr
+    remaining := aw.len
+    step := Mux(aw.burst === 1.U, 1.U(3.W) << aw.size, 0.U)
+    badWrite := aw.burst > 1.U || aw.size > 2.U // FIXED and INCR only
+    wstate := WriteState.Data
   }
-
-  switch(bstate) {
-    is(State.sIdle) {
-      io.axi.aw.ready := true.B
-      when(io.axi.aw.valid) {
-        bstate   := State.sWait
-        waddrReg := io.axi.aw.addr
-      }
-    }
-    is(State.sWait) {
-      when(wstate === State.sDone) {
-        mem.io.wen := true.B
-        bstate := State.sDone
-      }
-    }
-    is(State.sDone) {
-      io.axi.b.valid := true.B
-      when(io.axi.b.ready) {
-        bstate := State.sIdle
-      }
+  when(w.valid && w.ready) {
+    val last = remaining === 0.U
+    when(last =/= w.last) { badWrite := true.B }
+    when(last || w.last) {
+      wstate := WriteState.Resp
+    }.otherwise {
+      remaining := remaining - 1.U
+      // INCR beats after an unaligned first beat use aligned addresses.
+      when(step =/= 0.U) { waddr := (waddr + step) & ~(step.pad(32) - 1.U) }
     }
   }
+  when(b.valid && b.ready) { wstate := WriteState.Addr }
 
   object Rstate extends ChiselEnum {
     val sIdle, sRead, sOut = Value
@@ -114,9 +107,6 @@ class MemExt extends Module {
     }
   }
 
-  mem.io.waddr := waddrReg
-  mem.io.wdata := wdataReg
-  mem.io.wstrb := wmaskReg
   mem.io.raddr := raddrReg
 }
 

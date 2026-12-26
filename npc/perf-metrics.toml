@@ -23,14 +23,6 @@ dir = 1
 summary = true
 
 [[metric]]
-id = "cpi"
-name = "CPI"
-category = "核心性能"
-expr = "sim.stable.cycles / sim.stable.instrs"
-dir = -1
-plot = false
-
-[[metric]]
 id = "time"
 name = "执行时间"
 category = "核心性能"
@@ -64,7 +56,6 @@ id = "instrs"
 name = "指令数"
 category = "核心性能"
 expr = "sim.stable.instrs"
-plot = true
 
 # ---------- 周期分解 ----------
 # 单发射，按前端为空、后端反压、RAW、成功发射的优先级分类，每拍恰好归入一类。
@@ -157,29 +148,106 @@ expr = "100 * sim.counters.issue_under_mdu / sim.counters.td_issue"
 unit = "%"
 chart = "issue_under_lsu_rate"
 
-[[metric]]
-id = "mdu_lsu_overlap_rate"
-name = "访存与乘除法重叠率"
-category = "通路重叠"
-expr = "100 * sim.counters.mdu_lsu_overlap_cycles / (sim.counters.lsu_read_cycles + sim.counters.lsu_write_cycles)"
-unit = "%"
-note = "LSU 的 AXI 读写事务周期中，MDU 同时在计算的比例。重叠周期不能直接换算成节省的周期。"
-
-# ---------- 微架构 ----------
+# ---------- 缓存与访存 ----------
 [[metric]]
 id = "icache_hit"
-name = "icache 命中率"
-category = "微架构"
+name = "ICache 命中率"
+category = "缓存与访存"
 expr = "100 * (1 - sim.counters.icache_misses / sim.counters.ifu_fetched)"
 unit = "%"
 dir = 1
 summary = true
-note = "≈ 分母含错误路径"
+note = "近似值，分母为送入译码的指令数，含错误路径。"
 
+[[metric]]
+id = "dcache_hit"
+name = "DCache 命中率"
+category = "缓存与访存"
+expr = "100 * (1 - sim.counters.dcache_misses / sim.counters.dcache_accesses)"
+unit = "%"
+dir = 1
+summary = true
+note = "只统计可缓存的访存请求，排除 MMIO 和缺失后的重放。"
+
+[[metric]]
+id = "dcache_mpki"
+name = "DCache 未命中"
+category = "缓存与访存"
+expr = "1000 * sim.counters.dcache_misses / sim.stable.instrs"
+unit = "次/千指令"
+dir = -1
+note = "两条曲线均按提交指令数归一化。脏行写回包括替换和 fence.i 清理。"
+
+[[metric]]
+id = "dcache_wb_per_ki"
+name = "DCache 脏行写回"
+category = "缓存与访存"
+expr = "1000 * sim.counters.dcache_writebacks / sim.stable.instrs"
+unit = "次/千指令"
+dir = -1
+chart = "dcache_mpki"
+
+[[metric]]
+id = "dcache_bytes_per_instr"
+name = "DCache 估算传输量"
+category = "缓存与访存"
+expr = "(sim.counters.dcache_misses + sim.counters.dcache_writebacks) * sim.params.dcache_block_bytes / sim.stable.instrs"
+unit = "B/指令"
+dir = -1
+note = "每次未命中填充一行，每次写回传输一行。只计数据，便于比较不同行大小。"
+
+[[metric]]
+id = "refill"
+name = "ICache 平均缺失代价"
+category = "缓存与访存"
+expr = "sim.counters.icache_refill_cycles / sim.counters.icache_misses"
+unit = "周期"
+dir = -1
+log = true
+
+[[metric]]
+id = "load_lat"
+name = "LSU 平均读延迟"
+category = "缓存与访存"
+expr = "sim.counters.lsu_read_cycles / sim.counters.lsu_reads"
+unit = "周期"
+dir = -1
+log = true
+note = "读写均从 LSU 发出请求算到收到响应，包含命中、未命中和非缓存访问。"
+
+[[metric]]
+id = "store_lat"
+name = "LSU 平均写延迟"
+category = "缓存与访存"
+expr = "sim.counters.lsu_write_cycles / sim.counters.lsu_writes"
+unit = "周期"
+dir = -1
+chart = "load_lat"
+
+# 共享读通道的仲裁等待仅在对比表中展示。
+[[metric]]
+id = "arb_ifu_wait"
+name = "ICache 读仲裁等待占比"
+category = "缓存与访存"
+expr = "100 * sim.counters.dbg_arb_ifu_wait / sim.stable.cycles"
+unit = "%"
+dir = -1
+plot = false
+
+[[metric]]
+id = "arb_lsu_wait"
+name = "LSU 读仲裁等待占比"
+category = "缓存与访存"
+expr = "100 * sim.counters.dbg_arb_lsu_wait / sim.stable.cycles"
+unit = "%"
+dir = -1
+plot = false
+
+# ---------- 分支预测 ----------
 [[metric]]
 id = "bp_acc"
 name = "分支预测准确率"
-category = "微架构"
+category = "分支预测"
 expr = "100 * (1 - sim.counters.bp_mispredicts / sim.counters.bp_branches)"
 unit = "%"
 dir = 1
@@ -188,144 +256,9 @@ summary = true
 [[metric]]
 id = "mpki"
 name = "分支 MPKI"
-category = "微架构"
+category = "分支预测"
 expr = "sim.counters.bp_mispredicts * 1000 / sim.stable.instrs"
 dir = -1
-
-[[metric]]
-id = "idu_empty"
-name = "前端供给不足"
-category = "微架构"
-expr = "100 * sim.counters.idu_empty / sim.stable.cycles"
-unit = "%"
-dir = -1
-
-[[metric]]
-id = "raw_stall"
-name = "RAW 阻塞占比"
-category = "微架构"
-expr = "100 * sim.counters.idu_raw_stall / sim.stable.cycles"
-unit = "%"
-dir = -1
-
-[[metric]]
-id = "lsu_hold"
-name = "LSU 持有未提交指令的周期占比"
-category = "微架构"
-expr = "100 * sim.counters.lsu_hold_cycles / sim.stable.cycles"
-unit = "%"
-note = "含访存完成后等待按序提交的周期，排除提交和冲刷当拍。"
-
-[[metric]]
-id = "refill"
-name = "icache 平均缺失代价"
-category = "微架构"
-expr = "sim.counters.icache_refill_cycles / sim.counters.icache_misses"
-unit = "周期"
-dir = -1
-log = true
-
-[[metric]]
-id = "load_lat"
-name = "平均读访存周期"
-category = "微架构"
-expr = "sim.counters.lsu_read_cycles / sim.counters.lsu_reads"
-unit = "周期"
-dir = -1
-log = true
-
-[[metric]]
-id = "store_lat"
-name = "平均写访存周期"
-category = "微架构"
-expr = "sim.counters.lsu_write_cycles / sim.counters.lsu_writes"
-unit = "周期"
-dir = -1
-plot = false
-
-[[metric]]
-id = "flush_rate"
-name = "冲刷率"
-category = "微架构"
-expr = "100 * (sim.counters.ifu_fetched - sim.stable.instrs) / sim.counters.ifu_fetched"
-unit = "%"
-dir = -1
-plot = false
-note = "≈ 只计已进入译码级后被冲刷的指令"
-
-[[metric]]
-id = "icache_amat"
-name = "icache AMAT"
-category = "微架构"
-expr = "1 + sim.counters.icache_refill_cycles / sim.counters.ifu_fetched"
-unit = "周期"
-dir = -1
-plot = false
-note = "≈ 依赖当前实现: 命中延迟为 1 周期"
-
-[[metric]]
-id = "bp_taken_rate"
-name = "条件分支跳转比例"
-category = "微架构"
-expr = "100 * sim.counters.bp_taken / sim.counters.bp_branches"
-unit = "%"
-plot = false
-
-[[metric]]
-id = "bp_mispredict_tn"
-name = "预测跳转实际不跳 (T→N)"
-category = "微架构"
-expr = "sim.counters.bp_mispredict_taken"
-dir = -1
-plot = false
-
-[[metric]]
-id = "bp_mispredict_nt"
-name = "预测不跳实际跳转 (N→T)"
-category = "微架构"
-expr = "sim.counters.bp_mispredicts - sim.counters.bp_mispredict_taken"
-dir = -1
-plot = false
-
-[[metric]]
-id = "bp_predicted_taken"
-name = "预测跳转的条件分支数"
-category = "微架构"
-expr = "sim.counters.bp_taken - (sim.counters.bp_mispredicts - sim.counters.bp_mispredict_taken) + sim.counters.bp_mispredict_taken"
-plot = false
-
-[[metric]]
-id = "fencei"
-name = "fence.i 次数"
-category = "微架构"
-expr = "sim.counters.exu_redirects - sim.counters.bp_mispredicts - sim.counters.commit_jump"
-plot = false
-note = "≈ 依赖当前实现: jal / jalr 总是重定向"
-
-# ---------- 指令构成 ----------
-[[metric]]
-id = "mem_instr_rate"
-name = "访存指令比例"
-category = "指令构成"
-expr = "100 * (sim.counters.commit_load + sim.counters.commit_store) / sim.stable.instrs"
-unit = "%"
-plot = false
-
-[[metric]]
-id = "branch_instr_rate"
-name = "条件分支指令比例"
-category = "指令构成"
-expr = "100 * sim.counters.commit_branch / sim.stable.instrs"
-unit = "%"
-plot = false
-
-[[metric]]
-id = "jump_instr_rate"
-name = "跳转指令比例"
-category = "指令构成"
-expr = "100 * sim.counters.commit_jump / sim.stable.instrs"
-unit = "%"
-plot = false
 
 # ---------- PPA ----------
 [[metric]]
@@ -385,62 +318,6 @@ category = "PPA"
 expr = "sim.stable.ipc * min(sim.meta.cpu_mhz, ppa.stable.fmax_mhz) / (ppa.stable.area_um2 / 1000000)"
 dir = 1
 log = true
-
-# ---------- debug: 依赖 dbg_ 诊断计数器, 只在实现相同时可比较 ----------
-[[metric]]
-id = "btb_coverage"
-name = "BTB 覆盖率"
-category = "debug"
-expr = "100 * (sim.counters.dbg_btb_hits + sim.counters.dbg_btb_hits_blocked) / sim.counters.bp_branches"
-unit = "%"
-dir = 1
-plot = false
-note = "≈ 依赖当前实现"
-
-[[metric]]
-id = "btb_blocked"
-name = "因写 BTB 丢失的预测"
-category = "debug"
-expr = "100 * sim.counters.dbg_btb_hits_blocked / (sim.counters.dbg_btb_hits + sim.counters.dbg_btb_hits_blocked)"
-unit = "%"
-dir = -1
-plot = false
-
-[[metric]]
-id = "btb_evict_rate"
-name = "BTB 容量冲突"
-category = "debug"
-expr = "100 * sim.counters.dbg_btb_evictions / sim.counters.dbg_btb_allocs"
-unit = "%"
-dir = -1
-plot = false
-
-[[metric]]
-id = "raw_bubble"
-name = "伪 RAW 阻塞占比"
-category = "debug"
-expr = "100 * sim.counters.dbg_idu_raw_stall_bubble / sim.stable.cycles"
-unit = "%"
-dir = -1
-plot = false
-
-[[metric]]
-id = "arb_ifu_wait"
-name = "ICache 读仲裁等待占比"
-category = "debug"
-expr = "100 * sim.counters.dbg_arb_ifu_wait / sim.stable.cycles"
-unit = "%"
-dir = -1
-plot = false
-
-[[metric]]
-id = "arb_lsu_wait"
-name = "LSU 读仲裁等待占比"
-category = "debug"
-expr = "100 * sim.counters.dbg_arb_lsu_wait / sim.stable.cycles"
-unit = "%"
-dir = -1
-plot = false
 
 # ---------- 屏蔽的数据 ----------
 # 被屏蔽的数据不作为 job summary 的基线, 也不显示在页面中 (只列出原因). 只看最新这份定义中的列表.
