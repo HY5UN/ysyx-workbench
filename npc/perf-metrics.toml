@@ -153,11 +153,11 @@ chart = "issue_under_lsu_rate"
 id = "icache_hit"
 name = "ICache 命中率"
 category = "缓存与访存"
-expr = "100 * (1 - sim.counters.icache_misses / sim.counters.ifu_fetched)"
+expr = "100 * (1 - sim.counters.icache_misses / sim.counters.icache_accesses)"
 unit = "%"
 dir = 1
 summary = true
-note = "近似值，分母为送入译码的指令数，含错误路径。"
+note = "按 ICache 接收的请求统计，包含错误路径访问。"
 
 [[metric]]
 id = "dcache_hit"

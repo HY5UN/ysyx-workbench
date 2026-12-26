@@ -23,7 +23,7 @@ class BranchInfo extends Bundle {
   val taken  = Bool()
 }
 
-class IFU(p : BTBParams)  extends Module {
+class BPU(p : BTBParams)  extends Module {
   val io        = IO(new Bundle {
     val out        = Decoupled(new IFU2ICA)
     val redirectEn = Input(Bool())

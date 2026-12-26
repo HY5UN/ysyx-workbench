@@ -14,20 +14,18 @@ class ICacheBlock(blockBytes: Int) extends Bundle {
 }
 
 class ICache(p: ICacheParams) extends Module {
-  val io   = IO(new Bundle {
-    val axi = new AXI4IO
-    val out = Decoupled(new ICA2IDU)
-    val in  = Flipped(Decoupled(new IFU2ICA))
-
-    val flush       = Input(Bool())
+  val io = IO(new Bundle {
+    val req         = Flipped(Decoupled(new MemReq))
+    val resp        = Decoupled(new MemResp)
+    val axi         = new AXI4IO
     val fenceiValid = Input(Bool())
-  })
-  val valid = RegInit(false.B)
-  val req   = RegEnable(io.in.bits, io.in.fire)
-  val pc    = req.pc
-  val inst  = io.out.bits.inst
 
-  DriveZeroSinks(io.axi)
+  })
+
+  DriveZeroSinks(io)
+  val inst = io.resp.bits.rdata
+  val addr = RegEnable(io.req.bits.addr, io.req.valid)
+  val pc   = Mux(io.req.valid, io.req.bits.addr, addr)
 
   // 参数计算
   val offset = if (p.offsetLen > 2) pc(p.offsetLen - 1, 2) else 0.U
@@ -42,8 +40,7 @@ class ICache(p: ICacheParams) extends Module {
   val wayDatas  = (0 until p.ways).map(i => cache(index)(i).data(offset))
   val hit       = VecInit(wayHitsOH).asUInt.orR
   inst := Mux1H(wayHitsOH, wayDatas)
-
-  // 替换策略
+// 替换策略
   val plruBits   =
     if (p.ways > 1)
       Some(RegInit(VecInit(Seq.fill(p.sets)(VecInit(Seq.fill(p.ways - 1)(false.B))))))
@@ -58,7 +55,7 @@ class ICache(p: ICacheParams) extends Module {
 
   // 状态机
   object State extends ChiselEnum {
-    val sIdle, sArWait, sRWait = Value
+    val sIdle, sArWait, sRWait, sDone = Value
   }
   val state = RegInit(State.sIdle)
   val refillOffset = Reg(UInt((log2Ceil(p.wordsPerBlock).max(1)).W))
@@ -70,26 +67,21 @@ class ICache(p: ICacheParams) extends Module {
   io.axi.ar.len   := (p.wordsPerBlock - 1).U
   io.axi.r.ready  := state === State.sRWait
 
-  val flush = io.flush || io.fenceiValid
   val fault = RegInit(false.B)
-  val miss  = state === State.sIdle && valid && !flush && !hit && !fault
-  BundleConnect(req, io.out.bits)
-  io.out.bits.excType  := ExceptionType.InstructionAccessFault
-  io.out.bits.excValid := fault
-  io.out.valid         := state === State.sIdle && valid && !flush && (hit || fault)
-  io.in.ready          := state === State.sIdle && !flush && (!valid || io.out.fire)
+  io.resp.bits.error := fault
 
-  when(flush) {
-    valid := false.B
-    fault := false.B
-  }.elsewhen(io.in.ready) {
-    valid := io.in.valid
-    fault := false.B
+  when(io.fenceiValid) {
+    validArr := 0.U.asTypeOf(validArr)
   }
+  val flushed = RegEnable(true.B, io.fenceiValid)
+  val flush   = io.fenceiValid || flushed
+  val miss    = io.req.fire && !hit
 
   switch(state) {
     is(State.sIdle) {
-      when(io.out.fire && hit) {
+      io.req.ready := true.B
+      when(io.req.fire && hit && !flush) {
+        state := State.sDone
         if (p.ways > 1) PLRU.access(plruBits.get(index), wayHitIdx)
       }
       when(miss) {
@@ -106,29 +98,37 @@ class ICache(p: ICacheParams) extends Module {
     is(State.sRWait) {
       when(io.axi.r.valid) {
         val failed = io.axi.r.resp =/= 0.U
-        when(valid && !flush) {
-          cache(index)(replaceWay).data(refillOffset) := io.axi.r.data
-          refillOffset := refillOffset + 1.U
-          when(failed) { fault := true.B }
+        cache(index)(replaceWay).data(refillOffset) := io.axi.r.data
+        refillOffset                                := refillOffset + 1.U
+        when(failed) { fault := true.B }
 
-          when(io.axi.r.last && !fault && !failed) {
-            cache(index)(replaceWay).tag := tag
-            validArr(index)(replaceWay)  := true.B
-          }
+        when(io.axi.r.last && !fault && !failed) {
+          cache(index)(replaceWay).tag := tag
+          validArr(index)(replaceWay)  := true.B
         }
-        when(io.axi.r.last) { state := State.sIdle }
+        when(io.axi.r.last && !flush) {
+          state := State.sDone
+        }
+        when(io.axi.r.last && flush) {
+          flushed:= false.B
+          state := State.sIdle
+        }
+      }
+    }
+    is(State.sDone) {
+      io.resp.valid := true.B
+      when(io.resp.fire) {
+        fault := false.B
+        state := State.sIdle
       }
     }
   }
 
-  when(io.fenceiValid) {
-    validArr := 0.U.asTypeOf(validArr)
-  }
-
-  // 性能计数
-  Perf.acc("ifu_fetched", io.out.fire)                    // 送入译码的指令数 (含之后被冲刷的)
+  // 按 ICache 接收的请求统计，包括未交付给译码级的错误路径访问。
+  Perf.acc("icache_accesses", io.req.fire)
   Perf.acc("icache_misses", miss)
-  Perf.acc("icache_refill_cycles", state =/= State.sIdle) // 从发出读请求到最后一拍数据
+  // 从发出 AXI 读请求到最后一拍数据，排除命中和回填后的响应状态 sDone。
+  Perf.acc("icache_refill_cycles", state === State.sArWait || state === State.sRWait)
   Perf.param("icache_bytes", p.bytes)
   Perf.param("icache_block_bytes", p.blockBytes)
   Perf.param("icache_ways", p.ways)

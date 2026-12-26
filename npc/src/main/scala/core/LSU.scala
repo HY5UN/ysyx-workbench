@@ -5,19 +5,6 @@ import chisel3.util._
 
 class LsuToWbu extends WbuResult
 
-class MemReq extends Bundle {
-  val cacheable = Bool()
-  val addr  = UInt(32.W)
-  val wen   = Bool()
-  val size  = UInt(2.W)
-  val wdata = UInt(32.W)
-  val wstrb = UInt(4.W)
-}
-
-class MemResp extends Bundle {
-  val rdata = UInt(32.W)
-  val error = Bool()
-}
 
 class LSU(isNPC: Boolean) extends Module {
   val io = IO(new Bundle {

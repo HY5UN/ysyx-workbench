@@ -91,11 +91,17 @@ void print_performance_counters()
   if (has("ifu_fetched"))
   {
     uint64_t fetched = get("ifu_fetched");
-    uint64_t squashed = fetched > instrs ? fetched - instrs : 0;
+    // 在 ebreak 提交沿之前采样，取指数已包含 ebreak，提交数还未包含它。
+    uint64_t squashed = fetched > instrs ? fetched - instrs - 1 : 0;
     line("fetched", std::to_string(fetched));
     line("squashed (of fetched)", std::to_string(squashed) + "  " + pct(squashed, fetched));
+  }
+  if (has("icache_accesses"))
+  {
+    uint64_t accesses = get("icache_accesses");
+    line("icache accesses", std::to_string(accesses));
     if (has("icache_misses"))
-      line("icache miss rate", pct(get("icache_misses"), fetched));
+      line("icache miss rate", pct(get("icache_misses"), accesses));
   }
   if (has("icache_misses") && has("icache_refill_cycles"))
     line("icache miss penalty", fixed(ratio(get("icache_refill_cycles"), get("icache_misses")), 2, " cyc"));

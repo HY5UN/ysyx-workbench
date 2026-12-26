@@ -15,26 +15,34 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
 
   DriveZeroSinks(io)
 
-  val ifu = Module(new IFU(p.btb))
+  val bpu = Module(new BPU(p.btb))
+  val ifu = Module(new IFU())
   val ica = Module(new ICache(p.icache))
   val idu = Module(new IDU())
   val iss = Module(new Issue())
   val cq  = Module(new CommitQ())
   val exu = Module(new EXU(p.mdu))
-  val lsu = Module(new LSU(ifu.isNPC))
+  val lsu = Module(new LSU(bpu.isNPC))
   val dca = Module(new DCache(p.dcache))
   val wbu = Module(new WBU())
 
+  //flush
   val flush = wbu.io.redirectEn || exu.io.redirectEn
-  ica.io.flush := flush
+  ifu.io.flush := flush
   exu.io.flush := flush
   lsu.io.flush := flush
   cq.io.flush  := flush
 
-  ifu.io.out <> ica.io.in
-  StageConnect(ica.io.out, idu.io.in, flush)
+  //frontend connection
+  bpu.io.out <> ifu.io.in
+  StageConnect(ifu.io.out, idu.io.in, flush)
   idu.io.out <> iss.io.in
+  ica.io.req<>ifu.io.req
+  ica.io.resp<>ifu.io.resp
+  
 
+
+  //backend connection
   iss.io.exu <> exu.io.in
   iss.io.lsu <> lsu.io.in
   exu.io.out <> wbu.io.exu
@@ -43,22 +51,25 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
   iss.io.cq <> cq.io.in
   cq.io.out <> wbu.io.cq
 
+
+
+  //
   val headExu = cq.io.out.valid && cq.io.out.bits.fu === Fu.EXU
   val headLsu = cq.io.out.valid && cq.io.out.bits.fu === Fu.LSU
   lsu.io.allowAccess := headLsu || (headExu && exu.io.mduActive)
 
-  val gpr = Module(new RegFile())
 
   // gpr
+  val gpr = Module(new RegFile())
   gpr.io.raddr1 := idu.io.rs1 // idu阶段读取
   gpr.io.raddr2 := idu.io.rs2
   gpr.io.wen    := wbu.io.wen // wbu阶段写回
   gpr.io.waddr  := wbu.io.rd
   gpr.io.wdata  := wbu.io.wdata
 
-  val csr = Module(new CSRFile())
 
   // CSR
+  val csr = Module(new CSRFile())
   csr.io.raddr         := idu.io.out.bits.imm // idu阶段读取
   idu.io.csrRdata      := csr.io.rdata
   csr.io.waddr         := wbu.io.csrWaddr
@@ -90,9 +101,9 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
   idu.io.raw.stall := mduStall || loadStall || csrStall
 
   // 前端重定向
-  ifu.io.branch <> exu.io.branch
-  ifu.io.redirectEn := flush
-  ifu.io.redirectPc := Mux(wbu.io.redirectEn, wbu.io.redirectPc, exu.io.redirectPc)
+  bpu.io.branch <> exu.io.branch
+  bpu.io.redirectEn := flush
+  bpu.io.redirectPc := Mux(wbu.io.redirectEn, wbu.io.redirectPc, exu.io.redirectPc)
 
   // AXI4总线连接
   val arb   = Module(new AXI4Arbiter())
@@ -144,10 +155,10 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
     Difftest.collect(ebreak)
 
     // 性能计数器: 各模块通过 Perf.acc 声明, 这里统一生成并在 ebreak 时报告给仿真器
-    // 纯 NPC 从首次取指开始，SoC 跳过 bootloader。
-    val start = if (ifu.isNPC) "h80000000".U else "ha0000000".U
+    // 从 IFU 接收首个应用 PC 开始，避免把重定向时仍在回填的 bootloader 请求计入窗口。
+    val start = if (bpu.isNPC) "h80000000".U else "ha0000000".U
     Perf.collect(
-      begin = ifu.io.out.valid && ifu.io.out.bits.pc >= start,
+      begin = bpu.io.out.fire && bpu.io.out.bits.pc >= start,
       dump  = ebreak
     )
   }
