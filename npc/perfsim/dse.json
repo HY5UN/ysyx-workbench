@@ -1,0 +1,5 @@
+{
+  "dcache_bytes": [128, 256, 512, 1024, 2048],
+  "dcache_block_bytes": [8, 16, 32],
+  "dcache_ways": [1, 2, 4]
+}

@@ -145,9 +145,10 @@ class ysyx_26010036(p: CoreParams = CoreParams()) extends Module {
     Difftest.collect(ebreak)
 
     // 性能计数器: 各模块通过 Perf.acc 声明, 这里统一生成并在 ebreak 时报告给仿真器
-    // 窗口从第一次取到 0xa0000000 以上的指令开始 (跳过 bootloader)
+    // 纯 NPC 从首次取指开始，SoC 跳过 bootloader。
+    val start = if (ifu.isNPC) "h80000000".U else "ha0000000".U
     Perf.collect(
-      begin = ifu.io.out.valid && ifu.io.out.bits.pc >= "ha0000000".U,
+      begin = ifu.io.out.valid && ifu.io.out.bits.pc >= start,
       dump  = ebreak
     )
   }
